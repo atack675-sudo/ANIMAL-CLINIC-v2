@@ -137,7 +137,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         }
 
                         $pdo->commit();
-                        $createdRoleLabel = $accountRole === 'vet' ? 'Veterinarian' : $staffPosition;
+                        $createdRoleLabel = $accountRole === 'vet'
+                            ? 'Veterinarian'
+                            : ($staffPosition === 'Receptionist' ? 'Front Desk Staff' : $staffPosition);
                         manage_users_notify_admins(
                             $pdo,
                             'account',
@@ -150,7 +152,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             ? 'Veterinarian account created.'
                             : ($staffPosition === 'Groomer'
                                 ? 'Groomer account created and linked to its profile.'
-                                : 'Receptionist account created.');
+                                : 'Front Desk Staff account created.');
                     }
                 }
             } elseif ($action === 'set_status') {
@@ -405,10 +407,15 @@ $roleLabel = function (string $role, string $staffPosition = ''): string {
     if ($role === 'vet') {
         return 'Veterinarian';
     }
+    if ($role === 'receptionist') {
+        return 'Front Desk Staff';
+    }
     if ($role === 'staff') {
         $staffPosition = trim($staffPosition);
-        return $staffPosition === '' || strcasecmp($staffPosition, 'Clinic Staff') === 0
-            ? 'Receptionist'
+        return $staffPosition === ''
+            || strcasecmp($staffPosition, 'Clinic Staff') === 0
+            || strcasecmp($staffPosition, 'Receptionist') === 0
+            ? 'Front Desk Staff'
             : $staffPosition;
     }
     return ucfirst($role);
@@ -418,7 +425,7 @@ if (is_array($resetCredentials) || is_array($passwordRequestFlash)) {
     $activeSection = 'recovery';
 }
 $sectionContent = [
-    'create' => ['Create Groomer, Receptionist or Veterinarian account', 'All fields are required'],
+    'create' => ['Create Groomer, Front Desk Staff or Veterinarian account', 'All fields are required'],
     'capacity' => ['Veterinarian daily booking capacity', 'Confirmed appointments only'],
     'recovery' => ['Password recovery requests', number_format(count($passwordRequests)) . ' pending'],
     'accounts' => ['Registered accounts', number_format(count($users)) . ' shown'],
@@ -588,7 +595,7 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
         <?php if ($passwordRequestsError !== ''): ?><div class="notice error" role="alert"><?= e($passwordRequestsError) ?></div><?php endif; ?>
 
           <nav class="manage-user-tabs" role="tablist" aria-label="Manage user sections">
-            <button type="button" class="manage-user-tab<?= $activeSection === 'create' ? ' active' : '' ?>" id="tab-create" role="tab" aria-selected="<?= $activeSection === 'create' ? 'true' : 'false' ?>" aria-controls="section-create" data-section="create" data-title="Create Groomer, Receptionist or Veterinarian account" data-meta="All fields are required" aria-label="Create Groomer, Receptionist or Veterinarian Account">Create Account</button>
+            <button type="button" class="manage-user-tab<?= $activeSection === 'create' ? ' active' : '' ?>" id="tab-create" role="tab" aria-selected="<?= $activeSection === 'create' ? 'true' : 'false' ?>" aria-controls="section-create" data-section="create" data-title="Create Groomer, Front Desk Staff or Veterinarian account" data-meta="All fields are required" aria-label="Create Groomer, Front Desk Staff or Veterinarian Account">Create Account</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'capacity' ? ' active' : '' ?>" id="tab-capacity" role="tab" aria-selected="<?= $activeSection === 'capacity' ? 'true' : 'false' ?>" aria-controls="section-capacity" data-section="capacity" data-title="Veterinarian daily booking capacity" data-meta="Confirmed appointments only" aria-label="Veterinarian Daily Booking Capacity">Vet Daily Capacity</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'recovery' ? ' active' : '' ?>" id="tab-recovery" role="tab" aria-selected="<?= $activeSection === 'recovery' ? 'true' : 'false' ?>" aria-controls="password-recovery-requests" data-section="recovery" data-title="Password recovery requests" data-meta="<?= e(number_format(count($passwordRequests))) ?> pending" aria-label="Password Recovery Requests">Password Recovery</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'accounts' ? ' active' : '' ?>" id="tab-accounts" role="tab" aria-selected="<?= $activeSection === 'accounts' ? 'true' : 'false' ?>" aria-controls="section-accounts" data-section="accounts" data-title="Registered accounts" data-meta="<?= e(number_format(count($users))) ?> shown" aria-label="Registered Accounts">Registered Accounts</button>
@@ -622,7 +629,7 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
                 </span>
                 <span class="pw-requirements" id="password-requirements"><?= e(password_policy_description()) ?></span>
               </label>
-              <label>Account type<select name="role" id="account-role" required><option value="groomer">Groomer</option><option value="receptionist">Receptionist</option><option value="vet">Veterinarian</option></select></label>
+              <label>Account type<select name="role" id="account-role" required><option value="groomer">Groomer</option><option value="receptionist">Front Desk Staff</option><option value="vet">Veterinarian</option></select></label>
               <label class="vet-only" hidden>Veterinarian license number<input type="text" name="license_number" id="license-number" maxlength="20"></label>
               <label class="vet-only" hidden>Contact number<input type="text" name="contact_number" id="contact-number" maxlength="20" autocomplete="tel"></label>
               <div class="create-account-action"><button class="button" type="submit">Create account</button></div>
