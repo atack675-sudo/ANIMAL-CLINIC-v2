@@ -27,9 +27,8 @@ function role_account_settings(string $role): void
            WHERE u.user_id = ? AND u.`role` = 'vet' AND u.status = 'active'"
         : "SELECT u.full_name, u.email, u.status, u.created_at,
                   CASE
-                      WHEN COALESCE(NULLIF(TRIM(r.`role`), ''), 'Clinic Staff') = 'Clinic Staff'
-                          THEN 'Receptionist'
-                      ELSE TRIM(r.`role`)
+                      WHEN LOWER(TRIM(COALESCE(r.`role`, ''))) = 'groomer' THEN 'Groomer'
+                      ELSE 'Front Desk Staff'
                   END AS account_role
            FROM Users u
            JOIN Staff r ON r.staff_id = u.staff_id

@@ -319,7 +319,7 @@ function role_label(?string $role): string
 {
     return [
         'admin'  => 'Owner / Manager',
-        'staff'  => 'Clinic Staff',
+        'staff'  => 'Front Desk Staff',
         'vet'    => 'Veterinarian',
         'client' => 'Pet Owner',
     ][$role] ?? 'User';

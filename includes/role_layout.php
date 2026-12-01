@@ -174,9 +174,8 @@ function role_render(string $role, array $active, string $title, string $subtitl
     if ($role === 'staff') {
         $staffRoleStatement = $pdo->prepare(
             "SELECT CASE
-                        WHEN COALESCE(NULLIF(TRIM(s.`role`), ''), 'Clinic Staff') = 'Clinic Staff'
-                            THEN 'Receptionist'
-                        ELSE TRIM(s.`role`)
+                        WHEN LOWER(TRIM(COALESCE(s.`role`, ''))) = 'groomer' THEN 'Groomer'
+                        ELSE 'Front Desk Staff'
                     END
              FROM Users u
              JOIN Staff s ON s.staff_id = u.staff_id
@@ -185,6 +184,9 @@ function role_render(string $role, array $active, string $title, string $subtitl
         );
         $staffRoleStatement->execute([$userId]);
         $staffPosition = $staffRoleStatement->fetchColumn();
+        if (is_string($staffPosition) && strcasecmp(trim($staffPosition), 'Groomer') === 0) {
+            $staffPosition = 'Groomer';
+        }
         if ($staffPosition !== 'Groomer') {
             foreach ($menus['staff'] as &$menuItem) {
                 if ($menuItem[0] === 'grooming') {
@@ -248,10 +250,12 @@ function role_render(string $role, array $active, string $title, string $subtitl
             ['dashboard', 'Dashboard', $groomerPagePrefix . 'groomer_dashboard.php'],
             ['schedules', 'My Schedule', $groomerPagePrefix . 'groomer_schedule.php'],
             ['pets', 'Pet Records', 'pets.php'],
-            ['settings', 'Settings', $staffPagePrefix . 'settings.php'],
+            ['settings', 'Settings', $groomerPagePrefix . 'settings.php'],
         ];
     }
-    $settingsHref = $role === 'staff' ? $staffPagePrefix . 'settings.php' : 'settings.php';
+    $settingsHref = $role === 'staff'
+        ? ($staffPosition === 'Groomer' ? $groomerPagePrefix . 'settings.php' : $staffPagePrefix . 'settings.php')
+        : 'settings.php';
     $initial = mb_strtoupper(mb_substr($fullName, 0, 1));
     $context = ['pdo' => $pdo, 'userId' => $userId, 'role' => $role];
 
@@ -428,7 +432,7 @@ function role_render(string $role, array $active, string $title, string $subtitl
                             $link = $staffPagePrefix . 'pets.php';
                             $roleLocalLink = true;
                         } elseif ($notificationPage === 'settings.php') {
-                            $link = $staffPagePrefix . 'settings.php';
+                            $link = $groomerPagePrefix . 'settings.php';
                             $roleLocalLink = true;
                         }
                     } elseif ($role === 'staff') {

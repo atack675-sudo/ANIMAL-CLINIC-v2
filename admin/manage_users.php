@@ -404,21 +404,20 @@ $pageTitle = 'Manage Users';
 $activePage = 'users';
 
 $roleLabel = function (string $role, string $staffPosition = ''): string {
+    $role = strtolower(trim($role));
     if ($role === 'vet') {
         return 'Veterinarian';
     }
-    if ($role === 'receptionist') {
-        return 'Front Desk Staff';
+    if ($role === 'admin') {
+        return 'Admin';
     }
-    if ($role === 'staff') {
-        $staffPosition = trim($staffPosition);
-        return $staffPosition === ''
-            || strcasecmp($staffPosition, 'Clinic Staff') === 0
-            || strcasecmp($staffPosition, 'Receptionist') === 0
-            ? 'Front Desk Staff'
-            : $staffPosition;
+    if ($role === 'client') {
+        return 'Client';
     }
-    return ucfirst($role);
+    if ($role === 'groomer' || ($role === 'staff' && strcasecmp(trim($staffPosition), 'Groomer') === 0)) {
+        return 'Groomer';
+    }
+    return 'Front Desk Staff';
 };
 $filterRoles = ['admin', 'groomer', 'receptionist', 'vet', 'client'];
 if (is_array($resetCredentials) || is_array($passwordRequestFlash)) {
@@ -878,9 +877,11 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
                       $nextStatus = $user['status'] === 'active' ? 'inactive' : 'active';
                       $searchText = mb_strtolower($user['full_name'] . ' ' . $user['email']);
                       $displayRole = $roleLabel((string) $user['role'], (string) $user['staff_position']);
-                      $roleFilterValue = $user['role'] === 'staff'
-                          ? (strcasecmp($displayRole, 'Groomer') === 0 ? 'groomer' : 'receptionist')
-                          : $user['role'];
+                      $roleFilterValue = $displayRole === 'Groomer'
+                          ? 'groomer'
+                          : ($displayRole === 'Front Desk Staff'
+                              ? 'receptionist'
+                              : strtolower(trim((string) $user['role'])));
                   ?>
                     <tr class="user-row" data-search="<?= e($searchText) ?>" data-role="<?= e($roleFilterValue) ?>">
                       <td class="col-name" title="<?= e($user['full_name']) ?>" data-label="Name"><?= e($user['full_name']) ?><?= $isSelf ? ' <span class="muted">(you)</span>' : '' ?></td>
