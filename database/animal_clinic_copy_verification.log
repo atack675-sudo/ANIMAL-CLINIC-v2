@@ -1,0 +1,5 @@
+ERROR 1049 (42000): Unknown database 'animal_clinic_copy'
+[2026-11-30T03:27:07.8038146+08:00] Connection attempt as copilot_dev failed: ERROR 4151 (HY000), account is locked. No SQL statement executed.
+[2026-11-30 (time not captured)] SELECT DATABASE() AS selected_database, CURRENT_USER() AS authenticated_account; Result: selected_database=animal_clinic_copy, authenticated_account=copilot_dev@localhost.
+[2026-11-30 (time not captured)] SELECT NOW() AS checked_at, TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME; Result: no rows returned.
+[2026-11-30T03:39:40] SELECT NOW() AS checked_at, COUNT(*) AS base_table_count, GROUP_CONCAT(TABLE_NAME ORDER BY TABLE_NAME SEPARATOR ', ') AS table_names FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'; Result: base_table_count=0, table_names=NULL. Read-only verification only; no SQL changes executed.
