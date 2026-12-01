@@ -291,16 +291,35 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     throw new InvalidArgumentException('That pet is not available.');
                 }
 
+                $linkedAppointment = null;
                 if ((int) $appointmentId > 0) {
                     $appointmentStatement = $pdo->prepare(
-                        "SELECT appointment_id
-                         FROM Appointments
-                         WHERE appointment_id = ? AND vet_id = ? AND pet_id = ?
-                           AND status IN ('Scheduled', 'Check-in', 'In Consultation', 'Complete')
+                        "SELECT a.appointment_id, a.status,
+                                (EXISTS (
+                                    SELECT 1
+                                    FROM AppointmentServices vaccine_aps
+                                    JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                                    WHERE vaccine_aps.appointment_id = a.appointment_id
+                                      AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                                      AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                                ) AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM AppointmentServices other_aps
+                                    JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                                    WHERE other_aps.appointment_id = a.appointment_id
+                                      AND (
+                                        other_service.service_category <> 'Vaccinations & Immunization'
+                                        OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                                      )
+                                )) AS vaccination_only
+                         FROM Appointments a
+                         WHERE a.appointment_id = ? AND a.vet_id = ? AND a.pet_id = ?
+                           AND a.status IN ('Scheduled', 'Waiting', 'Check-in', 'In Consultation', 'Complete')
                          FOR UPDATE"
                     );
                     $appointmentStatement->execute([(int) $appointmentId, $vetId, $petId]);
-                    if (!$appointmentStatement->fetchColumn()) {
+                    $linkedAppointment = $appointmentStatement->fetch();
+                    if (!$linkedAppointment) {
                         throw new InvalidArgumentException('Choose an appointment assigned to you for this pet.');
                     }
                 } else {
@@ -349,8 +368,63 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     'vaccination_recorded_' . $vaccinationId
                 );
 
+                $completeVaccinationAppointment = is_array($linkedAppointment)
+                    && (int) $linkedAppointment['vaccination_only'] === 1
+                    && $linkedAppointment['status'] !== 'Complete';
+                if ($completeVaccinationAppointment) {
+                    $completeAppointment = $pdo->prepare(
+                        "UPDATE Appointments
+                         SET status = 'Complete'
+                         WHERE appointment_id = ? AND vet_id = ? AND status = ?"
+                    );
+                    $completeAppointment->execute([
+                        (int) $appointmentId,
+                        $vetId,
+                        (string) $linkedAppointment['status'],
+                    ]);
+                    if ($completeAppointment->rowCount() !== 1) {
+                        throw new InvalidArgumentException('This vaccination appointment has already changed. Refresh and try again.');
+                    }
+                    appointment_record_status_history(
+                        $pdo,
+                        (int) $appointmentId,
+                        (string) $linkedAppointment['status'],
+                        'Complete',
+                        $userId,
+                        'Vaccination recorded.'
+                    );
+                    role_log(
+                        $pdo,
+                        $userId,
+                        'appointment.completed',
+                        'appointment',
+                        (int) $appointmentId,
+                        'Vaccination appointment completed'
+                    );
+                    role_notify_role(
+                        $pdo,
+                        'staff',
+                        'billing',
+                        'Vaccination appointment complete',
+                        'Appointment #' . (int) $appointmentId . ' is ready for billing.',
+                        'staff/staff/billing.php',
+                        'vaccination_appointment_complete_' . (int) $appointmentId
+                    );
+                    role_notify_role(
+                        $pdo,
+                        'admin',
+                        'billing',
+                        'Vaccination appointment complete',
+                        'Appointment #' . (int) $appointmentId . ' is complete.',
+                        'admin/appointments.php',
+                        'vaccination_appointment_complete_' . (int) $appointmentId
+                    );
+                }
+
                 $pdo->commit();
-                $_SESSION['vet_medical_flash'] = 'Vaccination record saved.';
+                $_SESSION['vet_medical_flash'] = $completeVaccinationAppointment
+                    ? 'Vaccination recorded and appointment completed.'
+                    : 'Vaccination record saved.';
                 header('Location: medical.php?pet=' . $petId . '&tab=vaccines');
                 exit;
             }
@@ -406,12 +480,36 @@ role_render(
              FROM Appointments a
              JOIN Pets p ON p.pet_id = a.pet_id
              JOIN PetOwners o ON o.owner_id = p.owner_id
-             WHERE a.vet_id = ? AND a.status = 'Complete'
+             WHERE a.vet_id = ? AND (
+                 a.status = 'Complete'
+                 OR (
+                     a.appointment_id = ?
+                     AND NOT (
+                         EXISTS (
+                             SELECT 1
+                             FROM AppointmentServices vaccine_aps
+                             JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                             WHERE vaccine_aps.appointment_id = a.appointment_id
+                               AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                               AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                         ) AND NOT EXISTS (
+                             SELECT 1
+                             FROM AppointmentServices other_aps
+                             JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                             WHERE other_aps.appointment_id = a.appointment_id
+                               AND (
+                                   other_service.service_category <> 'Vaccinations & Immunization'
+                                   OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                               )
+                         )
+                     )
+                 )
+             )
              GROUP BY p.pet_id, p.pet_name, p.species, p.breed, p.gender, p.birth_date,
                       p.photo_updated_at, o.full_name
              ORDER BY active_visits DESC, last_visit DESC, p.pet_name"
         );
-        $patientStatement->execute([$vetId]);
+        $patientStatement->execute([$vetId, $requestedAppointmentId]);
         $patients = $patientStatement->fetchAll();
 
         $visitsByPet = [];
@@ -424,6 +522,28 @@ role_render(
              FROM Appointments a
              LEFT JOIN MedicalRecords m ON m.appointment_id = a.appointment_id
              WHERE a.vet_id = ? AND a.status IN ('Check-in', 'In Consultation', 'Complete')
+               AND (
+                   a.status = 'Complete'
+                   OR NOT (
+                       EXISTS (
+                           SELECT 1
+                           FROM AppointmentServices vaccine_aps
+                           JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                           WHERE vaccine_aps.appointment_id = a.appointment_id
+                             AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                             AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                       ) AND NOT EXISTS (
+                           SELECT 1
+                           FROM AppointmentServices other_aps
+                           JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                           WHERE other_aps.appointment_id = a.appointment_id
+                             AND (
+                                 other_service.service_category <> 'Vaccinations & Immunization'
+                                 OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                             )
+                       )
+                   )
+               )
              ORDER BY a.appointment_date DESC"
         );
         $visitStatement->execute([$vetId]);
@@ -435,11 +555,35 @@ role_render(
         }
 
         $appointmentsStatement = $pdo->prepare(
-            "SELECT a.appointment_id, a.appointment_date, a.pet_id, p.pet_name
+            "SELECT a.appointment_id, a.appointment_date, a.pet_id, p.pet_name, a.status,
+                    (EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices vaccine_aps
+                        JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                        WHERE vaccine_aps.appointment_id = a.appointment_id
+                          AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                          AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                    ) AND NOT EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices other_aps
+                        JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                        WHERE other_aps.appointment_id = a.appointment_id
+                          AND (
+                            other_service.service_category <> 'Vaccinations & Immunization'
+                            OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                          )
+                    )) AS vaccination_only,
+                    (SELECT GROUP_CONCAT(DISTINCT vaccine_service.service_name ORDER BY vaccine_service.service_name SEPARATOR ', ')
+                     FROM AppointmentServices vaccine_aps
+                     JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                     WHERE vaccine_aps.appointment_id = a.appointment_id
+                       AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                       AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                    ) AS vaccination_names
              FROM Appointments a
              JOIN Pets p ON p.pet_id = a.pet_id
              WHERE a.vet_id = ?
-               AND a.status IN ('Scheduled', 'Check-in', 'In Consultation', 'Complete')
+               AND a.status IN ('Scheduled', 'Waiting', 'Check-in', 'In Consultation', 'Complete')
              ORDER BY a.appointment_date DESC"
         );
         $appointmentsStatement->execute([$vetId]);
@@ -800,7 +944,31 @@ role_render(
         if ($initial !== null && $initial['type'] === 'record' && empty($initial['pet_id'])) {
             $initial['pet_id'] = $petByAppointment[(int) $initial['appointment_id']] ?? 0;
         }
-        if ($initial === null && $requestedAppointmentId > 0 && isset($visitByAppointment[$requestedAppointmentId])) {
+        $vaccineAppointmentId = $initial !== null && ($initial['type'] ?? '') === 'vaccine'
+            ? vm_entity_id($initial['appointment_id'] ?? null)
+            : $requestedAppointmentId;
+        $requestedVaccinationAppointment = null;
+        foreach ($appointments as $appointment) {
+            if ((int) $appointment['appointment_id'] === $vaccineAppointmentId
+                && (int) $appointment['vaccination_only'] === 1
+                && in_array($appointment['status'], ['Waiting', 'Check-in', 'In Consultation'], true)) {
+                $requestedVaccinationAppointment = $appointment;
+                break;
+            }
+        }
+        if ($initial === null && $requestedVaccinationAppointment !== null) {
+            $initial = [
+                'type' => 'vaccine',
+                'pet_id' => (int) $requestedVaccinationAppointment['pet_id'],
+                'appointment_id' => $requestedAppointmentId,
+                'pet_name' => (string) $requestedVaccinationAppointment['pet_name'],
+                'vaccination_name' => (string) $requestedVaccinationAppointment['vaccination_names'],
+                'vaccination_date' => date('Y-m-d'),
+            ];
+        } elseif ($initial !== null && ($initial['type'] ?? '') === 'vaccine'
+            && $requestedVaccinationAppointment !== null) {
+            $initial['pet_name'] = (string) $requestedVaccinationAppointment['pet_name'];
+        } elseif ($initial === null && $requestedAppointmentId > 0 && isset($visitByAppointment[$requestedAppointmentId])) {
             $visit = $visitByAppointment[$requestedAppointmentId];
             $initial = [
                 'type' => 'record-open',
@@ -1021,6 +1189,10 @@ role_render(
               } else if (initial.type === 'record' || initial.type === 'record-open') {
                 openRecord(null, initial);
                 if (serverError) recordValues = recordFields.map(function () { return ''; });
+              } else if (initial.type === 'vaccine') {
+                currentPetId = Number(initial.pet_id);
+                currentPetName = initial.pet_name || '';
+                openVaccine(initial.pet_id, initial);
               }
             }
           }());

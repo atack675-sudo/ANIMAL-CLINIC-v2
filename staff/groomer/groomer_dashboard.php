@@ -13,6 +13,7 @@ $staffPositionStatement = $pdo->prepare(
 );
 $staffPositionStatement->execute([$userId]);
 $isGroomerAccount = $staffPositionStatement->fetchColumn() === 'Groomer';
+$groomingPageUrl = 'groomer_dashboard.php' . (auth_session_context() === 'staff' ? '?session_context=staff&' : '?');
 $currentGroomerStatement = $pdo->prepare(
   "SELECT g.groomer_id, g.full_name,
       (COALESCE(s.can_manage_groomer_schedules, 0) = 1 OR s.`role` = 'Groomer') AS has_schedule_access
@@ -117,7 +118,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                   }
                   role_log($pdo, $userId, 'grooming.started', 'appointment', (int) $appointmentId, 'Grooming session started');
                   $pdo->commit();
-                  header('Location: groomer_dashboard.php?started=1');
+                  header('Location: ' . $groomingPageUrl . 'started=1');
                   exit;
                 }
 
@@ -153,7 +154,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                   }
                   role_log($pdo, $userId, 'grooming.pickup_confirmed', 'appointment', (int) $appointmentId, 'Groomer confirmed pet pickup');
                   $pdo->commit();
-                  header('Location: groomer_dashboard.php?picked_up=1');
+                  header('Location: ' . $groomingPageUrl . 'picked_up=1');
                   exit;
                 }
 
@@ -180,7 +181,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     'grooming_pickup_ready_' . (int) $appointmentId
                 );
                 $pdo->commit();
-                header('Location: groomer_dashboard.php?ready=1');
+                header('Location: ' . $groomingPageUrl . 'ready=1');
                 exit;
             } catch (InvalidArgumentException $exception) {
                 if ($pdo->inTransaction()) {
@@ -198,15 +199,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-$serviceStatement = $pdo->prepare(
-    "SELECT service_name, base_price, duration_minutes, description
-     FROM Services
-     WHERE is_active = 1
-       AND service_category = 'Grooming & Hygiene'
-     ORDER BY service_name"
-);
-$serviceStatement->execute();
-$services = $serviceStatement->fetchAll();
 $appointmentFilter = '';
 $appointmentParameters = [];
 if ($isGroomerAccount) {
@@ -275,8 +267,8 @@ foreach ($appointments as $appointment) {
 
 $groomerMenuActive = $isGroomerAccount ? ['dashboard'] : ['grooming'];
 $pageTitle = $isGroomerAccount ? 'Dashboard' : 'Grooming';
-$pageSubtitle = $isGroomerAccount ? 'Your assigned grooming appointments' : 'Manage grooming services and let owners know when pets are ready';
-role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (array $context) use ($services, $appointments, $currentGroomer, $currentGroomerId, $readyCount, $waitingCount, $error, $success, $isGroomerAccount): void {
+$pageSubtitle = $isGroomerAccount ? 'Your assigned grooming appointments' : 'View grooming appointments and pickup status';
+role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (array $context) use ($appointments, $currentGroomer, $currentGroomerId, $readyCount, $waitingCount, $error, $success, $isGroomerAccount): void {
     ?>
     <style>
       .groomer-pet-cell{min-width:150px;white-space:nowrap}
@@ -304,28 +296,6 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
         <?php $GLOBALS['groomer_schedule_embedded'] = true; require __DIR__ . '/groomer_schedule.php'; unset($GLOBALS['groomer_schedule_embedded']); ?>
       </div>
     <?php endif; ?>
-
-    <?php if (!$isGroomerAccount): ?><section class="panel">
-      <div class="panel-header"><h2>Grooming services</h2><span class="data-count"><?= count($services) ?> active</span></div>
-      <div class="table-wrap data-table-card">
-        <table class="records-table">
-          <thead><tr><th>Service</th><th>Details</th><th>Duration</th><th>Price</th></tr></thead>
-          <tbody>
-            <?php foreach ($services as $service): ?>
-              <tr>
-                <td data-label="Service"><strong><?= e($service['service_name']) ?></strong></td>
-                <td data-label="Details"><?= e($service['description'] ?: 'Grooming service') ?></td>
-                <td data-label="Duration"><?= (int) $service['duration_minutes'] ?> min</td>
-                <td data-label="Price">₱<?= number_format((float) $service['base_price'], 2) ?></td>
-              </tr>
-            <?php endforeach; ?>
-            <?php if (!$services): ?>
-              <tr class="empty-row"><td colspan="4"><div class="empty-state-box"><strong>No grooming services are configured</strong><small>Apply the clinic grooming-services database migration and reload this page.</small></div></td></tr>
-            <?php endif; ?>
-          </tbody>
-        </table>
-      </div>
-    </section><?php endif; ?>
 
     <section class="panel">
       <div class="panel-header"><h2>Grooming appointments</h2><span class="data-count"><?= count($appointments) ?> visits</span></div>

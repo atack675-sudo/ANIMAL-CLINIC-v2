@@ -26,7 +26,11 @@ function role_account_settings(string $role): void
            JOIN Veterinarians r ON r.vet_id = u.vet_id
            WHERE u.user_id = ? AND u.`role` = 'vet' AND u.status = 'active'"
         : "SELECT u.full_name, u.email, u.status, u.created_at,
-                  COALESCE(NULLIF(r.`role`, ''), 'Clinic Staff') AS account_role
+                  CASE
+                      WHEN COALESCE(NULLIF(TRIM(r.`role`), ''), 'Clinic Staff') = 'Clinic Staff'
+                          THEN 'Receptionist'
+                      ELSE TRIM(r.`role`)
+                  END AS account_role
            FROM Users u
            JOIN Staff r ON r.staff_id = u.staff_id
            WHERE u.user_id = ? AND u.`role` = 'staff' AND u.status = 'active'";

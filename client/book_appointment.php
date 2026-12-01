@@ -945,25 +945,10 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && posted
             }, $availability['services']);
             $notice = 'Appointment request for ' . $petNameForNotice . ' (' . implode(', ', $serviceNames) . ') on ' . date('M j, Y g:i A', strtotime($appointmentDate))
                 . '. Payment preference: ' . $paymentTiming . ' via ' . $paymentMethod . '.';
-            if ($serviceType === 'grooming') {
-              $frontDeskStatement = $pdo->query(
-                "SELECT u.user_id
-                 FROM Users u
-                 WHERE u.status = 'active'
-                   AND (
-                     u.`role` = 'admin'
-                     OR (
-                       u.`role` = 'staff'
-                       AND NOT EXISTS (
-                         SELECT 1 FROM Groomers g WHERE g.user_id = u.user_id
-                       )
-                     )
-                   )"
-              );
-              $frontDeskUsers = $frontDeskStatement->fetchAll(PDO::FETCH_COLUMN);
-            } else {
-              $frontDeskUsers = array_merge(notification_role_users($pdo, 'staff'), notification_role_users($pdo, 'admin'));
-            }
+            $frontDeskUsers = array_merge(
+              notification_frontdesk_users($pdo),
+              notification_role_users($pdo, 'admin')
+            );
             $staffNotified = notification_send_users(
                 $pdo,
                 $frontDeskUsers,

@@ -17,7 +17,14 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $clien
 
         $pdo->beginTransaction();
         $appointmentStatement = $pdo->prepare(
-            "SELECT a.appointment_id, a.vet_id, a.status, p.owner_id, p.pet_name
+            "SELECT a.appointment_id, a.vet_id, a.status, p.owner_id, p.pet_name,
+                    EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices aps
+                        JOIN Services s ON s.service_id = aps.service_id
+                        WHERE aps.appointment_id = a.appointment_id
+                          AND COALESCE(s.service_category, '') <> 'Grooming & Hygiene'
+                    ) AS has_veterinary_service
              FROM Appointments a
              JOIN Pets p ON p.pet_id = a.pet_id
              WHERE a.appointment_id = ? AND p.owner_id = ?
@@ -47,7 +54,7 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $clien
             'staff/staff/appointments.php',
             'client_cancelled_' . (int) $id
         );
-        if ($appointment['status'] !== 'Pending') {
+        if ($appointment['status'] !== 'Pending' && (int) $appointment['has_veterinary_service'] === 1) {
             notification_send_users(
                 $pdo,
                 notification_vet_users($pdo, $appointment['vet_id'] ? (int) $appointment['vet_id'] : null),

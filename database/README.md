@@ -86,4 +86,9 @@ Run `migrations/016_allow_no_show_appointments.sql` once on an existing
 installation to allow the No Show appointment status. Fresh imports already
 include it. This does not change the appointment-overlap triggers.
 
+Run `migrations/017_vaccination_only_appointment_completion.sql` once on an
+existing installation to allow vaccination-only appointments to be completed
+after a vaccination record is saved. Appointments with other services still
+require a finalized medical record. Fresh imports include this trigger rule.
+
 PHP database settings are in `includes/database.php`.

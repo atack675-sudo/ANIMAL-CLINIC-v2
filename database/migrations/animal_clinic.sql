@@ -776,10 +776,35 @@ BEGIN
                  AND s.service_category<>'Grooming & Hygiene'
            )
        )
+       AND NOT (
+           NEW.vet_id IS NOT NULL
+           AND EXISTS (
+               SELECT 1
+               FROM AppointmentServices aps
+               JOIN Services s ON s.service_id=aps.service_id
+               WHERE aps.appointment_id=NEW.appointment_id
+                 AND s.service_category='Vaccinations & Immunization'
+                 AND LOWER(s.service_name) LIKE '%vaccin%'
+           )
+           AND NOT EXISTS (
+               SELECT 1
+               FROM AppointmentServices aps
+               JOIN Services s ON s.service_id=aps.service_id
+               WHERE aps.appointment_id=NEW.appointment_id
+                 AND (
+                     s.service_category<>'Vaccinations & Immunization'
+                     OR LOWER(s.service_name) NOT LIKE '%vaccin%'
+                 )
+           )
+           AND EXISTS (
+               SELECT 1 FROM Vaccinations v
+               WHERE v.appointment_id=NEW.appointment_id
+           )
+       )
        AND NOT EXISTS (SELECT 1 FROM MedicalRecords m WHERE m.appointment_id=NEW.appointment_id AND m.is_finalized=1)
     THEN
         SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT='The consultation medical record must be finalized before completion.';
+        SET MESSAGE_TEXT='The consultation medical record or required vaccination record must be finalized before completion.';
     END IF;
 
     IF NEW.status<>OLD.status THEN

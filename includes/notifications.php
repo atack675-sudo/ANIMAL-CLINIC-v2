@@ -43,6 +43,20 @@ function notification_role_users(PDO $pdo, string $role): array
     return $st->fetchAll(PDO::FETCH_COLUMN);
 }
 
+function notification_frontdesk_users(PDO $pdo): array
+{
+    $st = $pdo->query(
+        "SELECT u.user_id
+         FROM Users u
+         WHERE u.`role` = 'staff' AND u.status = 'active'
+           AND NOT EXISTS (
+               SELECT 1 FROM Staff s
+               WHERE s.staff_id = u.staff_id AND LOWER(TRIM(s.role)) = 'groomer'
+           )"
+    );
+    return $st->fetchAll(PDO::FETCH_COLUMN);
+}
+
 function notification_owner_users(PDO $pdo, int $ownerId): array
 {
     $st = $pdo->prepare("SELECT user_id FROM Users WHERE `role` = 'client' AND owner_id = ? AND status = 'active'");
@@ -60,9 +74,72 @@ function notification_vet_users(PDO $pdo, ?int $vetId): array
     return $st->fetchAll(PDO::FETCH_COLUMN);
 }
 
+function notification_audience_filter_sql(): string
+{
+    return "
+        NOT (
+            u.`role` = 'staff'
+            AND EXISTS (
+                SELECT 1 FROM Staff s
+                WHERE s.staff_id = u.staff_id AND LOWER(TRIM(s.role)) = 'groomer'
+            )
+            AND (
+                COALESCE(n.link, '') LIKE 'vet/%'
+                OR (
+                    n.category = 'appointment'
+                    AND CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED) > 0
+                    AND EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices aps
+                        JOIN Services s ON s.service_id = aps.service_id
+                        WHERE aps.appointment_id = CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED)
+                          AND COALESCE(s.service_category, '') <> 'Grooming & Hygiene'
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices aps
+                        JOIN Services s ON s.service_id = aps.service_id
+                        WHERE aps.appointment_id = CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED)
+                          AND s.service_category = 'Grooming & Hygiene'
+                    )
+                )
+            )
+        )
+        AND NOT (
+            u.`role` = 'vet'
+            AND (
+                COALESCE(n.link, '') LIKE 'staff/groomer/%'
+                OR (
+                    n.category = 'appointment'
+                    AND CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED) > 0
+                    AND EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices aps
+                        JOIN Services s ON s.service_id = aps.service_id
+                        WHERE aps.appointment_id = CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED)
+                          AND s.service_category = 'Grooming & Hygiene'
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices aps
+                        JOIN Services s ON s.service_id = aps.service_id
+                        WHERE aps.appointment_id = CAST(SUBSTRING_INDEX(COALESCE(n.event_key, ''), '_', -1) AS UNSIGNED)
+                          AND COALESCE(s.service_category, '') <> 'Grooming & Hygiene'
+                    )
+                )
+            )
+        )
+    ";
+}
+
 function notification_unread_count(PDO $pdo, int $userId): int
 {
-    $st = $pdo->prepare('SELECT COUNT(*) FROM Notifications WHERE user_id = ? AND is_read = 0');
+    $st = $pdo->prepare(
+        'SELECT COUNT(*)
+         FROM Notifications n
+         JOIN Users u ON u.user_id = n.user_id
+         WHERE n.user_id = ? AND n.is_read = 0 AND ' . notification_audience_filter_sql()
+    );
     $st->execute([$userId]);
     return (int) $st->fetchColumn();
 }
@@ -71,8 +148,11 @@ function notification_recent(PDO $pdo, int $userId, int $limit = 8): array
 {
     $limit = max(1, min(50, $limit));
     $st = $pdo->prepare(
-        'SELECT notification_id, category, title, message, link, is_read, created_at
-         FROM Notifications WHERE user_id = ? ORDER BY created_at DESC, notification_id DESC LIMIT ' . (int) $limit
+        'SELECT n.notification_id, n.category, n.title, n.message, n.link, n.is_read, n.created_at
+         FROM Notifications n
+         JOIN Users u ON u.user_id = n.user_id
+         WHERE n.user_id = ? AND ' . notification_audience_filter_sql() . '
+         ORDER BY n.created_at DESC, n.notification_id DESC LIMIT ' . (int) $limit
     );
     $st->execute([$userId]);
     return $st->fetchAll();

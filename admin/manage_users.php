@@ -55,18 +55,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $fullName = trim(posted_string('full_name'));
                 $email = normalize_email(posted_string('email'));
                 $password = posted_string('password');
-                $accountRole = posted_string('role');
+                $accountType = posted_string('role');
+                $accountRole = $accountType === 'vet' ? 'vet' : 'staff';
                 $licenseNumber = trim(posted_string('license_number'));
                 $contactNumber = trim(posted_string('contact_number'));
-                $staffPosition = posted_string('staff_role');
-                $otherStaffPosition = trim(posted_string('staff_role_other'));
+                $staffPosition = $accountType === 'groomer' ? 'Groomer' : 'Receptionist';
 
                 if (!valid_full_name($fullName) || strlen($fullName) > 100) {
                     $error = 'Enter a valid full name (up to 100 characters).';
                 } elseif (!valid_email($email)) {
                     $error = 'Enter a valid email address.';
-                } elseif (!in_array($accountRole, ['staff', 'vet'], true)) {
-                    $error = 'Only Staff and Veterinarian accounts can be created here.';
+                } elseif (!in_array($accountType, ['groomer', 'receptionist', 'vet'], true)) {
+                    $error = 'Choose a valid account type.';
                 } elseif (password_policy_error($password) !== '') {
                     // No banner text: the "Weak password" popup is shown on the field instead.
                     $passwordWeak = true;
@@ -74,14 +74,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $error = 'Enter the veterinarian license number (up to 20 characters).';
                 } elseif ($accountRole === 'vet' && ($contactNumber === '' || strlen($contactNumber) > 20)) {
                     $error = 'Enter the veterinarian contact number (up to 20 characters).';
-                } elseif ($accountRole === 'staff' && !in_array($staffPosition, ['Clinic Staff', 'Groomer', 'Receptionist', 'Veterinary Assistant', 'Other'], true)) {
-                    $error = 'Choose a valid staff position.';
-                } elseif ($accountRole === 'staff' && $staffPosition === 'Other' && ($otherStaffPosition === '' || mb_strlen($otherStaffPosition) > 50)) {
-                    $error = 'Enter a staff position up to 50 characters long.';
                 } else {
-                    if ($staffPosition === 'Other') {
-                        $staffPosition = $otherStaffPosition;
-                    }
                     $pdo->beginTransaction();
                     $check = $pdo->prepare('SELECT user_id FROM Users WHERE email = ? LIMIT 1 FOR UPDATE');
                     $check->execute([$email]);
@@ -157,7 +150,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             ? 'Veterinarian account created.'
                             : ($staffPosition === 'Groomer'
                                 ? 'Groomer account created and linked to its profile.'
-                                : 'Staff account created.');
+                                : 'Receptionist account created.');
                     }
                 }
             } elseif ($action === 'set_status') {
@@ -408,15 +401,24 @@ $notificationBadge = $notifications['count'] > 99 ? '99+' : (string) $notificati
 $pageTitle = 'Manage Users';
 $activePage = 'users';
 
-$roleLabel = function (string $role): string {
-    return $role === 'vet' ? 'Veterinarian' : ucfirst($role);
+$roleLabel = function (string $role, string $staffPosition = ''): string {
+    if ($role === 'vet') {
+        return 'Veterinarian';
+    }
+    if ($role === 'staff') {
+        $staffPosition = trim($staffPosition);
+        return $staffPosition === '' || strcasecmp($staffPosition, 'Clinic Staff') === 0
+            ? 'Receptionist'
+            : $staffPosition;
+    }
+    return ucfirst($role);
 };
-$filterRoles = ['admin', 'staff', 'vet', 'client'];
+$filterRoles = ['admin', 'groomer', 'receptionist', 'vet', 'client'];
 if (is_array($resetCredentials) || is_array($passwordRequestFlash)) {
     $activeSection = 'recovery';
 }
 $sectionContent = [
-    'create' => ['Create Staff or Veterinarian account', 'All fields are required'],
+    'create' => ['Create Groomer, Receptionist or Veterinarian account', 'All fields are required'],
     'capacity' => ['Veterinarian daily booking capacity', 'Confirmed appointments only'],
     'recovery' => ['Password recovery requests', number_format(count($passwordRequests)) . ' pending'],
     'accounts' => ['Registered accounts', number_format(count($users)) . ' shown'],
@@ -586,7 +588,7 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
         <?php if ($passwordRequestsError !== ''): ?><div class="notice error" role="alert"><?= e($passwordRequestsError) ?></div><?php endif; ?>
 
           <nav class="manage-user-tabs" role="tablist" aria-label="Manage user sections">
-            <button type="button" class="manage-user-tab<?= $activeSection === 'create' ? ' active' : '' ?>" id="tab-create" role="tab" aria-selected="<?= $activeSection === 'create' ? 'true' : 'false' ?>" aria-controls="section-create" data-section="create" data-title="Create Staff or Veterinarian account" data-meta="All fields are required" aria-label="Create Staff or Veterinarian Account">Create Account</button>
+            <button type="button" class="manage-user-tab<?= $activeSection === 'create' ? ' active' : '' ?>" id="tab-create" role="tab" aria-selected="<?= $activeSection === 'create' ? 'true' : 'false' ?>" aria-controls="section-create" data-section="create" data-title="Create Groomer, Receptionist or Veterinarian account" data-meta="All fields are required" aria-label="Create Groomer, Receptionist or Veterinarian Account">Create Account</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'capacity' ? ' active' : '' ?>" id="tab-capacity" role="tab" aria-selected="<?= $activeSection === 'capacity' ? 'true' : 'false' ?>" aria-controls="section-capacity" data-section="capacity" data-title="Veterinarian daily booking capacity" data-meta="Confirmed appointments only" aria-label="Veterinarian Daily Booking Capacity">Vet Daily Capacity</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'recovery' ? ' active' : '' ?>" id="tab-recovery" role="tab" aria-selected="<?= $activeSection === 'recovery' ? 'true' : 'false' ?>" aria-controls="password-recovery-requests" data-section="recovery" data-title="Password recovery requests" data-meta="<?= e(number_format(count($passwordRequests))) ?> pending" aria-label="Password Recovery Requests">Password Recovery</button>
             <button type="button" class="manage-user-tab<?= $activeSection === 'accounts' ? ' active' : '' ?>" id="tab-accounts" role="tab" aria-selected="<?= $activeSection === 'accounts' ? 'true' : 'false' ?>" aria-controls="section-accounts" data-section="accounts" data-title="Registered accounts" data-meta="<?= e(number_format(count($users))) ?> shown" aria-label="Registered Accounts">Registered Accounts</button>
@@ -620,21 +622,9 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
                 </span>
                 <span class="pw-requirements" id="password-requirements"><?= e(password_policy_description()) ?></span>
               </label>
-              <label>Account type<select name="role" id="account-role" required><option value="staff">Staff</option><option value="vet">Veterinarian</option></select></label>
+              <label>Account type<select name="role" id="account-role" required><option value="groomer">Groomer</option><option value="receptionist">Receptionist</option><option value="vet">Veterinarian</option></select></label>
               <label class="vet-only" hidden>Veterinarian license number<input type="text" name="license_number" id="license-number" maxlength="20"></label>
               <label class="vet-only" hidden>Contact number<input type="text" name="contact_number" id="contact-number" maxlength="20" autocomplete="tel"></label>
-              <label class="staff-only">Staff position
-                <select name="staff_role" id="staff-position" required>
-                  <option value="Clinic Staff">Clinic Staff</option>
-                  <option value="Groomer">Groomer</option>
-                  <option value="Receptionist">Receptionist</option>
-                  <option value="Veterinary Assistant">Veterinary Assistant</option>
-                  <option value="Other">Other (specify)</option>
-                </select>
-              </label>
-              <label class="wide staff-only" id="other-staff-position-field" hidden>Other staff position
-                <input type="text" name="staff_role_other" id="other-staff-position" maxlength="50" placeholder="Enter position">
-              </label>
               <div class="create-account-action"><button class="button" type="submit">Create account</button></div>
             </form>
             </div>
@@ -880,11 +870,15 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
                       $isSelf = (int) $user['user_id'] === (int) $_SESSION['user_id'];
                       $nextStatus = $user['status'] === 'active' ? 'inactive' : 'active';
                       $searchText = mb_strtolower($user['full_name'] . ' ' . $user['email']);
+                      $displayRole = $roleLabel((string) $user['role'], (string) $user['staff_position']);
+                      $roleFilterValue = $user['role'] === 'staff'
+                          ? (strcasecmp($displayRole, 'Groomer') === 0 ? 'groomer' : 'receptionist')
+                          : $user['role'];
                   ?>
-                    <tr class="user-row" data-search="<?= e($searchText) ?>" data-role="<?= e($user['role']) ?>">
+                    <tr class="user-row" data-search="<?= e($searchText) ?>" data-role="<?= e($roleFilterValue) ?>">
                       <td class="col-name" title="<?= e($user['full_name']) ?>" data-label="Name"><?= e($user['full_name']) ?><?= $isSelf ? ' <span class="muted">(you)</span>' : '' ?></td>
                       <td title="<?= e($user['email']) ?>" data-label="Email"><?= e($user['email']) ?></td>
-                      <td class="col-center" data-label="Role"><span class="role-pill <?= e($user['role']) ?>"><?= e($roleLabel($user['role'])) ?></span></td>
+                      <td class="col-center" data-label="Role"><span class="role-pill <?= e($roleFilterValue) ?>"><?= e($displayRole) ?></span></td>
                       <td class="col-center" data-label="Status">
                         <span class="status <?= e($user['status']) ?>"><?= e(ucfirst($user['status'])) ?></span>
                         <?php if (!empty($user['must_change_password'])): ?><span class="password-change-status">Password change required</span><?php endif; ?>
@@ -1078,27 +1072,17 @@ $manageSectionMeta = $sectionContent[$activeSection][1];
       /* ---------- Show only the fields that fit the account type ---------- */
       const accountRole = document.getElementById('account-role');
       const vetFields = document.querySelectorAll('.vet-only');
-      const staffFields = document.querySelectorAll('.staff-only');
       const license = document.getElementById('license-number');
       const contact = document.getElementById('contact-number');
-      const staffPosition = document.getElementById('staff-position');
-      const otherStaffPositionField = document.getElementById('other-staff-position-field');
-      const otherStaffPosition = document.getElementById('other-staff-position');
 
       function syncAccountFields() {
         const isVet = accountRole.value === 'vet';
         vetFields.forEach((el) => { el.hidden = !isVet; });
-        staffFields.forEach((el) => { el.hidden = isVet; });
         license.required = isVet;
         contact.required = isVet;
-        staffPosition.required = !isVet;
-        const needsOtherPosition = !isVet && staffPosition.value === 'Other';
-        otherStaffPositionField.hidden = !needsOtherPosition;
-        otherStaffPosition.required = needsOtherPosition;
       }
 
       accountRole.addEventListener('change', syncAccountFields);
-      staffPosition.addEventListener('change', syncAccountFields);
       syncAccountFields();
 
       /* ---------- Password requirements ---------- */

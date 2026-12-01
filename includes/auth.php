@@ -36,6 +36,10 @@ function auth_session_context(): string
     // Role routes choose their own cookie; shared endpoints pass the context explicitly.
     $scriptDirectory = basename(dirname($_SERVER['SCRIPT_NAME'] ?? ''));
     if ($scriptDirectory === 'groomer') {
+        $requestedContext = $_GET['session_context'] ?? $_POST['session_context'] ?? '';
+        if (is_string($requestedContext) && in_array($requestedContext, ['staff', 'groomer'], true)) {
+            return $requestedContext;
+        }
         return 'groomer';
     }
     if (in_array($scriptDirectory, auth_session_contexts(), true)) {

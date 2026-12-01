@@ -31,7 +31,9 @@ function role_notify_role(PDO $pdo, string $role, string $category, string $titl
 {
     return notification_send_users(
         $pdo,
-        notification_role_users($pdo, $role),
+        $role === 'staff'
+            ? notification_frontdesk_users($pdo)
+            : notification_role_users($pdo, $role),
         $category,
         $title,
         $message,
@@ -55,6 +57,27 @@ function role_notify_owner(PDO $pdo, int $ownerId, string $category, string $tit
 
 function role_notify_vet(PDO $pdo, ?int $vetId, string $category, string $title, string $message, ?string $link, string $eventKey): int
 {
+    if (!$vetId) {
+        return 0;
+    }
+
+    if ($category === 'appointment' && $link === 'vet/appointments.php'
+        && preg_match('/_(\d+)$/', $eventKey, $matches) === 1) {
+        $veterinaryService = $pdo->prepare(
+            "SELECT EXISTS (
+                SELECT 1
+                FROM AppointmentServices aps
+                JOIN Services s ON s.service_id = aps.service_id
+                WHERE aps.appointment_id = ?
+                  AND COALESCE(s.service_category, '') <> 'Grooming & Hygiene'
+            )"
+        );
+        $veterinaryService->execute([(int) $matches[1]]);
+        if (!(int) $veterinaryService->fetchColumn()) {
+            return 0;
+        }
+    }
+
     return notification_send_users(
         $pdo,
         notification_vet_users($pdo, $vetId),
@@ -150,7 +173,11 @@ function role_render(string $role, array $active, string $title, string $subtitl
     $staffPosition = '';
     if ($role === 'staff') {
         $staffRoleStatement = $pdo->prepare(
-            "SELECT COALESCE(NULLIF(s.`role`, ''), 'Clinic Staff')
+            "SELECT CASE
+                        WHEN COALESCE(NULLIF(TRIM(s.`role`), ''), 'Clinic Staff') = 'Clinic Staff'
+                            THEN 'Receptionist'
+                        ELSE TRIM(s.`role`)
+                    END
              FROM Users u
              JOIN Staff s ON s.staff_id = u.staff_id
              WHERE u.user_id = ? AND u.`role` = 'staff'
@@ -158,6 +185,15 @@ function role_render(string $role, array $active, string $title, string $subtitl
         );
         $staffRoleStatement->execute([$userId]);
         $staffPosition = $staffRoleStatement->fetchColumn();
+        if ($staffPosition !== 'Groomer') {
+            foreach ($menus['staff'] as &$menuItem) {
+                if ($menuItem[0] === 'grooming') {
+                    $menuItem[2] .= '?session_context=staff';
+                    break;
+                }
+            }
+            unset($menuItem);
+        }
     }
     $notificationError = '';
     $notificationItems = [];
@@ -169,17 +205,23 @@ function role_render(string $role, array $active, string $title, string $subtitl
             notification_mark_read($pdo, $userId, (int) $markedId);
         }
         if ($role === 'staff' && $staffPosition === 'Groomer') {
+            $audienceFilter = notification_audience_filter_sql();
             $unreadStatement = $pdo->prepare(
-                "SELECT COUNT(*) FROM Notifications
-                 WHERE user_id = ? AND is_read = 0 AND category <> 'billing'"
+                "SELECT COUNT(*)
+                 FROM Notifications n
+                 JOIN Users u ON u.user_id = n.user_id
+                 WHERE n.user_id = ? AND n.is_read = 0 AND n.category <> 'billing'
+                   AND $audienceFilter"
             );
             $unreadStatement->execute([$userId]);
             $unreadCount = (int) $unreadStatement->fetchColumn();
             $notificationStatement = $pdo->prepare(
-                "SELECT notification_id, category, title, message, link, is_read, created_at
-                 FROM Notifications
-                 WHERE user_id = ? AND category <> 'billing'
-                 ORDER BY created_at DESC, notification_id DESC
+                "SELECT n.notification_id, n.category, n.title, n.message, n.link, n.is_read, n.created_at
+                 FROM Notifications n
+                 JOIN Users u ON u.user_id = n.user_id
+                 WHERE n.user_id = ? AND n.category <> 'billing'
+                   AND $audienceFilter
+                 ORDER BY n.created_at DESC, n.notification_id DESC
                  LIMIT 8"
             );
             $notificationStatement->execute([$userId]);
@@ -205,7 +247,7 @@ function role_render(string $role, array $active, string $title, string $subtitl
         $menus['staff'] = [
             ['dashboard', 'Dashboard', $groomerPagePrefix . 'groomer_dashboard.php'],
             ['schedules', 'My Schedule', $groomerPagePrefix . 'groomer_schedule.php'],
-            ['pets', 'Pet Records', $staffPagePrefix . 'pets.php'],
+            ['pets', 'Pet Records', 'pets.php'],
             ['settings', 'Settings', $staffPagePrefix . 'settings.php'],
         ];
     }

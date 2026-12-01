@@ -25,20 +25,37 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         if (!csrf_valid(posted_string('csrf')) || $appointmentId === false) {
             throw new InvalidArgumentException('Your session expired or the appointment is invalid. Please try again.');
         }
-        if (!in_array($action, ['mark_no_show', 'start_consultation'], true)) {
+        if (!in_array($action, ['mark_no_show', 'start_consultation', 'start_vaccination'], true)) {
             throw new InvalidArgumentException('Choose a valid appointment action.');
         }
 
         $pdo->beginTransaction();
         $appointmentStatement = $pdo->prepare(
-            'SELECT a.appointment_id, a.pet_id, a.vet_id, a.appointment_date, a.duration_minutes, a.status,
+            "SELECT a.appointment_id, a.pet_id, a.vet_id, a.appointment_date, a.duration_minutes, a.status,
+                    (EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices vaccine_aps
+                        JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                        WHERE vaccine_aps.appointment_id = a.appointment_id
+                          AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                          AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                    ) AND NOT EXISTS (
+                        SELECT 1
+                        FROM AppointmentServices other_aps
+                        JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                        WHERE other_aps.appointment_id = a.appointment_id
+                          AND (
+                            other_service.service_category <> 'Vaccinations & Immunization'
+                            OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                          )
+                    )) AS vaccination_only,
                     p.owner_id, p.pet_name, o.full_name AS owner_name
              FROM Appointments a
              JOIN Pets p ON p.pet_id = a.pet_id
              JOIN PetOwners o ON o.owner_id = p.owner_id
              WHERE a.appointment_id = ? AND a.vet_id = ?
                AND a.archived_at IS NULL AND p.archived_at IS NULL
-             FOR UPDATE'
+             FOR UPDATE"
         );
         $appointmentStatement->execute([(int) $appointmentId, $vetId]);
         $appointment = $appointmentStatement->fetch();
@@ -79,7 +96,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             );
 
             $appointmentDate = $appointmentStart->format('M j, Y g:i A');
-            $staffRecipients = notification_role_users($pdo, 'staff');
+            $staffRecipients = notification_frontdesk_users($pdo);
             $staffSent = notification_send_users(
                 $pdo,
                 $staffRecipients,
@@ -110,7 +127,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             $success = 'Appointment marked as No Show.';
         } else {
-            if (!in_array($appointment['status'], ['Waiting', 'Check-in'], true)) {
+            $startingVaccination = $action === 'start_vaccination';
+            if ($startingVaccination && (int) $appointment['vaccination_only'] !== 1) {
+                throw new InvalidArgumentException('This appointment is not a vaccination-only appointment.');
+            }
+            if ($startingVaccination && $appointment['status'] !== 'Check-in') {
+                throw new InvalidArgumentException('Only checked-in vaccination appointments can be started.');
+            }
+            $appointmentDate = new DateTimeImmutable((string) $appointment['appointment_date']);
+            if ($startingVaccination && $appointmentDate > new DateTimeImmutable('now')) {
+                throw new InvalidArgumentException('Vaccination can only be started at or after the appointment time.');
+            }
+            if (!$startingVaccination && !in_array($appointment['status'], ['Waiting', 'Check-in'], true)) {
                 throw new InvalidArgumentException('Only waiting or checked-in appointments can start a consultation.');
             }
             $vetLock = $pdo->prepare('SELECT vet_id FROM Veterinarians WHERE vet_id = ? FOR UPDATE');
@@ -142,28 +170,35 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 (string) $appointment['status'],
                 'In Consultation',
                 $userId,
-                'Consultation started by veterinarian.',
+                $startingVaccination ? 'Vaccination started by veterinarian.' : 'Consultation started by veterinarian.',
             );
-            role_log($pdo, $userId, 'appointment.consultation_started', 'appointment', (int) $appointmentId, $appointment['status'] . ' -> In Consultation');
+            role_log(
+                $pdo,
+                $userId,
+                $startingVaccination ? 'appointment.vaccination_started' : 'appointment.consultation_started',
+                'appointment',
+                (int) $appointmentId,
+                $appointment['status'] . ' -> In Consultation'
+            );
             role_notify_owner(
                 $pdo,
                 (int) $appointment['owner_id'],
                 'appointment',
-                'Consultation started',
-                'The consultation for ' . $appointment['pet_name'] . ' has started.',
+                $startingVaccination ? 'Vaccination started' : 'Consultation started',
+                'The ' . ($startingVaccination ? 'vaccination' : 'consultation') . ' for ' . $appointment['pet_name'] . ' has started.',
                 'client/appointments.php',
-                'consult_started_owner_' . (int) $appointmentId
+                ($startingVaccination ? 'vaccination_started_owner_' : 'consult_started_owner_') . (int) $appointmentId
             );
             role_notify_role(
                 $pdo,
                 'admin',
                 'appointment',
-                'Consultation started',
-                'The consultation for ' . $appointment['pet_name'] . ' (appointment #' . (int) $appointmentId . ') has started.',
+                $startingVaccination ? 'Vaccination started' : 'Consultation started',
+                'The ' . ($startingVaccination ? 'vaccination' : 'consultation') . ' for ' . $appointment['pet_name'] . ' (appointment #' . (int) $appointmentId . ') has started.',
                 'admin/appointments.php',
-                'consult_started_admin_' . (int) $appointmentId
+                ($startingVaccination ? 'vaccination_started_admin_' : 'consult_started_admin_') . (int) $appointmentId
             );
-            $success = 'Consultation started.';
+            $success = $startingVaccination ? 'Vaccination started.' : 'Consultation started.';
         }
 
         $pdo->commit();
@@ -186,6 +221,23 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
         "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.client_notes,
                 p.pet_id, p.pet_name, p.species, p.breed, p.photo_updated_at,
                 o.full_name AS owner_name,
+                (EXISTS (
+                    SELECT 1
+                    FROM AppointmentServices vaccine_aps
+                    JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                    WHERE vaccine_aps.appointment_id = a.appointment_id
+                      AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                      AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                ) AND NOT EXISTS (
+                    SELECT 1
+                    FROM AppointmentServices other_aps
+                    JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                    WHERE other_aps.appointment_id = a.appointment_id
+                      AND (
+                        other_service.service_category <> 'Vaccinations & Immunization'
+                        OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                      )
+                )) AS vaccination_only,
                 (SELECT GROUP_CONCAT(s.service_name ORDER BY s.service_name SEPARATOR ', ')
                    FROM AppointmentServices aps
                    JOIN Services s ON s.service_id = aps.service_id
@@ -377,6 +429,10 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
                 $dayTag = $dateKey === $todayKey ? 'Today' : ($dateKey === $tomorrowKey ? 'Tomorrow' : '');
                 $status = (string) $appointment['status'];
                 $canConsult = in_array($status, ['Check-in', 'In Consultation'], true);
+                $vaccinationOnly = (int) $appointment['vaccination_only'] === 1;
+                $appointmentTimeReached = $timestamp !== false && $timestamp <= time();
+                $recordHref = 'medical.php?appointment=' . (int) $appointment['appointment_id']
+                    . ($vaccinationOnly ? '&tab=vaccines' : '');
                 $eligibleForNoShow = $status === 'Scheduled'
                     && new DateTimeImmutable('now') > (new DateTimeImmutable((string) $appointment['appointment_date']))
                         ->modify('+' . VET_NO_SHOW_GRACE_MINUTES . ' minutes');
@@ -416,10 +472,21 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
                 <td data-label="Status"><span class="status <?= e(role_status_class($status)) ?>"><?= e($status) ?></span></td>
                 <td data-label="Actions">
                   <div class="appt-actions">
-                    <?php if ($canConsult): ?>
-                      <a class="button small" href="medical.php?appointment=<?= (int) $appointment['appointment_id'] ?>"><?= $status === 'In Consultation' ? 'Continue' : 'Start' ?></a>
+                    <?php if ($canConsult && $vaccinationOnly && $appointmentTimeReached): ?>
+                      <?php if ($status === 'Check-in'): ?>
+                        <form method="post">
+                          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                          <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
+                          <input type="hidden" name="action" value="start_vaccination">
+                          <button class="button small" type="submit">Start vaccination</button>
+                        </form>
+                      <?php else: ?>
+                        <a class="button small" href="<?= e($recordHref) ?>">Record vaccination</a>
+                      <?php endif; ?>
+                    <?php elseif ($canConsult && !$vaccinationOnly): ?>
+                      <a class="button small" href="<?= e($recordHref) ?>"><?= $status === 'In Consultation' ? 'Continue' : 'Start' ?></a>
                     <?php endif; ?>
-                    <?php if ($status === 'In Consultation'): ?>
+                    <?php if ($status === 'In Consultation' && !$vaccinationOnly): ?>
                       <form method="post" action="medical.php">
                         <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                         <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
@@ -458,7 +525,24 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
 
     <?php
     $queueStatement = $pdo->prepare(
-        "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, p.pet_name, o.full_name AS owner_name
+        "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, p.pet_name, o.full_name AS owner_name,
+                (EXISTS (
+                    SELECT 1
+                    FROM AppointmentServices vaccine_aps
+                    JOIN Services vaccine_service ON vaccine_service.service_id = vaccine_aps.service_id
+                    WHERE vaccine_aps.appointment_id = a.appointment_id
+                      AND vaccine_service.service_category = 'Vaccinations & Immunization'
+                      AND LOWER(vaccine_service.service_name) LIKE '%vaccin%'
+                ) AND NOT EXISTS (
+                    SELECT 1
+                    FROM AppointmentServices other_aps
+                    JOIN Services other_service ON other_service.service_id = other_aps.service_id
+                    WHERE other_aps.appointment_id = a.appointment_id
+                      AND (
+                        other_service.service_category <> 'Vaccinations & Immunization'
+                        OR LOWER(other_service.service_name) NOT LIKE '%vaccin%'
+                      )
+                )) AS vaccination_only
          FROM Appointments a
          JOIN Pets p ON p.pet_id = a.pet_id
          JOIN PetOwners o ON o.owner_id = p.owner_id
@@ -480,7 +564,7 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
     $now = new DateTimeImmutable('now');
     foreach ($queueRows as $queueRow) {
         if ($queueRow['status'] === 'In Consultation'
-            && new DateTimeImmutable((string) $queueRow['appointment_date'])
+            && (new DateTimeImmutable((string) $queueRow['appointment_date']))
                 ->modify('+' . max(1, (int) $queueRow['duration_minutes']) . ' minutes') < $now) {
             $consultationDelayed = true;
             break;
@@ -503,6 +587,8 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
                   $queueStatus = (string) $queueRow['status'];
                   $queueLabel = $queueStatus === 'In Consultation' ? 'Now'
                       : (in_array($queueStatus, ['Waiting', 'Check-in'], true) ? 'Next' : 'Later today');
+                  $queueTimestamp = strtotime((string) $queueRow['appointment_date']);
+                  $queueAppointmentTimeReached = $queueTimestamp !== false && $queueTimestamp <= time();
                 ?>
                 <tr>
                   <td><?= e($queueLabel) ?></td>
@@ -518,16 +604,26 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
                     <?php endif; ?>
                   </td>
                   <td>
-                    <?php if (in_array($queueStatus, ['Waiting', 'Check-in'], true)): ?>
+                    <?php if ((int) $queueRow['vaccination_only'] === 1
+                        && $queueStatus === 'Check-in' && $queueAppointmentTimeReached): ?>
+                      <form method="post">
+                        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                        <input type="hidden" name="appointment_id" value="<?= (int) $queueRow['appointment_id'] ?>">
+                        <input type="hidden" name="action" value="start_vaccination">
+                        <button class="button small" type="submit">Start vaccination</button>
+                      </form>
+                    <?php elseif ((int) $queueRow['vaccination_only'] !== 1
+                        && in_array($queueStatus, ['Waiting', 'Check-in'], true)): ?>
                       <form method="post">
                         <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                         <input type="hidden" name="appointment_id" value="<?= (int) $queueRow['appointment_id'] ?>">
                         <input type="hidden" name="action" value="start_consultation">
                         <button class="button small" type="submit">Start consultation</button>
                       </form>
-                    <?php elseif ($queueStatus === 'In Consultation'): ?>
-                      <a class="button secondary small" href="medical.php?appointment=<?= (int) $queueRow['appointment_id'] ?>">Open record</a>
-                    <?php else: ?>
+                    <?php elseif ($queueStatus === 'In Consultation'
+                        && ((int) $queueRow['vaccination_only'] !== 1 || $queueAppointmentTimeReached)): ?>
+                      <a class="button secondary small" href="medical.php?appointment=<?= (int) $queueRow['appointment_id'] ?><?= (int) $queueRow['vaccination_only'] === 1 ? '&amp;tab=vaccines' : '' ?>"><?= (int) $queueRow['vaccination_only'] === 1 ? 'Record vaccination' : 'Open record' ?></a>
+                    <?php elseif ((int) $queueRow['vaccination_only'] !== 1): ?>
                       <span class="muted">—</span>
                     <?php endif; ?>
                   </td>

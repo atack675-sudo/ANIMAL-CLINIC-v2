@@ -25,7 +25,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             try {
                 $pdo->beginTransaction();
                 $before = $pdo->prepare(
-                    'SELECT a.status, a.vet_id, p.owner_id, p.pet_name
+                    'SELECT a.status, a.vet_id, a.appointment_date, p.owner_id, p.pet_name
                      FROM Appointments a
                      JOIN Pets p ON p.pet_id = a.pet_id
                      WHERE a.appointment_id = ? FOR UPDATE'
@@ -39,6 +39,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $transition = $transitions[$action];
                 if (!in_array($current['status'], $transition['from'], true)) {
                     throw new InvalidArgumentException('This status change is not allowed.');
+                }
+                if ($action === 'consult'
+                    && new DateTimeImmutable((string) $current['appointment_date']) > new DateTimeImmutable('now')) {
+                    throw new InvalidArgumentException('Consultation can only start at or after the appointment time.');
                 }
                 if ($action === 'consult' && (int) ($current['vet_id'] ?? 0) > 0) {
                     $vetId = (int) $current['vet_id'];
@@ -189,10 +193,11 @@ $appointmentIdValue = filter_var($_GET['appointment_id'] ?? null, FILTER_VALIDAT
 $filterAppointmentId = $appointmentIdValue === false || $appointmentIdValue === null ? 0 : (int) $appointmentIdValue;
 
 role_render('staff', ['queue'], 'Patient Queue', 'Manage arrivals and consultation flow', function (array $context) use ($pdo, $error, $success, $statusFilter, $filterAppointmentId): void {
-    $where = "a.appointment_date >= CURRENT_DATE
-              AND a.appointment_date < DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)
+    $today = date('Y-m-d');
+    $where = "a.appointment_date >= ?
+              AND a.appointment_date < DATE_ADD(?, INTERVAL 1 DAY)
               AND a.status IN ('Scheduled','Waiting','Check-in','In Consultation')";
-    $parameters = [];
+    $parameters = [$today, $today];
     if ($statusFilter === 'waiting') {
         $where .= " AND a.status IN ('Waiting','Check-in')";
     } elseif ($statusFilter === 'consulting') {
@@ -314,6 +319,8 @@ role_render('staff', ['queue'], 'Patient Queue', 'Manage arrivals and consultati
                     }
                     $initial = mb_strtoupper(mb_substr((string) $row['pet_name'], 0, 1));
                     $providerName = $queueGroup['is_grooming'] ? $row['groomer_name'] : $row['vet_name'];
+                    $appointmentTimestamp = strtotime((string) $row['appointment_date']);
+                    $appointmentTimeReached = $appointmentTimestamp !== false && $appointmentTimestamp <= time();
                     ?>
                     <tr data-status="<?= e($row['status']) ?>">
                       <td data-label="Queue #" class="pq-col-num"><span class="pq-num">#<?= $index + 1 ?></span></td>
@@ -333,14 +340,16 @@ role_render('staff', ['queue'], 'Patient Queue', 'Manage arrivals and consultati
                             <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="checkin"><button class="button small" type="submit">Check in</button></form>
                           <?php elseif ($row['status'] === 'Check-in'): ?>
                             <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="wait"><button class="button small secondary" type="submit">Mark waiting</button></form>
-                            <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="consult"><button class="button small" type="submit">Start consultation</button></form>
-                          <?php elseif ($row['status'] === 'Waiting'): ?>
+                            <?php if ($appointmentTimeReached): ?>
+                              <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="consult"><button class="button small" type="submit">Start consultation</button></form>
+                            <?php endif; ?>
+                          <?php elseif ($row['status'] === 'Waiting' && $appointmentTimeReached): ?>
                             <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="consult"><button class="button small" type="submit">Start consultation</button></form>
                           <?php elseif ($row['status'] === 'In Consultation' && (int) $row['record_finalized'] === 1): ?>
                             <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="appointment_id" value="<?= (int) $row['appointment_id'] ?>"><input type="hidden" name="action" value="complete"><button class="button small secondary" type="submit">Mark completed</button></form>
                           <?php elseif ($row['status'] === 'In Consultation'): ?>
                             <span class="hint">Awaiting finalized medical record</span>
-                          <?php else: ?>
+                          <?php elseif ($row['status'] !== 'Waiting' || $appointmentTimeReached): ?>
                             <span class="hint">No action needed</span>
                           <?php endif; ?>
                         </div>
