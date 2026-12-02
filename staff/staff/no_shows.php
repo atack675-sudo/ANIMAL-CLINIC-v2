@@ -309,7 +309,29 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
       .no-show-table-wrap::-webkit-scrollbar{width:9px;height:9px}
       .no-show-table-wrap::-webkit-scrollbar-track{background:#edf4f8}
       .no-show-table-wrap::-webkit-scrollbar-thumb{background:#8fb4cc;border:2px solid #edf4f8;border-radius:999px}
-      .no-show-table{min-width:1120px}
+      .no-show-table{width:100%;min-width:0;table-layout:fixed}
+      .no-show-table th:nth-child(3),.no-show-table td:nth-child(3),
+      .no-show-table th:nth-child(4),.no-show-table td:nth-child(4),
+      .no-show-table th:nth-child(6),.no-show-table td:nth-child(6),
+      .no-show-table th:nth-child(7),.no-show-table td:nth-child(7){display:none}
+      .no-show-detail-row{cursor:pointer}
+      .no-show-detail-row:focus-visible{outline:2px solid #1686bf;outline-offset:-2px}
+      body.role-app.staff .no-show-details-dialog{width:min(780px,calc(100vw - 32px));max-width:none;max-height:min(90dvh,760px);padding:0;overflow:hidden;color:#244661;background:#fff;border:1px solid #9fc5e1;border-radius:22px;box-shadow:0 22px 58px rgba(0,46,74,.28)}
+      .no-show-details-dialog::backdrop{background:rgba(0,30,55,.58);backdrop-filter:blur(2px)}
+      .no-show-details-shell{max-height:inherit;display:flex;flex-direction:column}
+      .no-show-details-header{min-height:82px;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px;color:#fff;background:linear-gradient(105deg,#015b8c,#002e4a)}
+      .no-show-details-title-group{min-width:0;display:flex;align-items:center;gap:14px}
+      .no-show-details-icon{width:42px;height:42px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2}
+      .no-show-details-divider{width:1px;height:42px;flex:none;background:rgba(255,255,255,.42)}
+      .no-show-details-header h2{margin:0;color:#fff;font-size:1.3rem;line-height:1.2}
+      .no-show-details-header p{margin:4px 0 0;color:#e7f2fa;font-size:.92rem;line-height:1.3}
+      .no-show-details-close{width:40px;height:40px;flex:none;color:#fff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.45);border-radius:9px;font-size:1.5rem;line-height:1;cursor:pointer}
+      .no-show-details-body{min-height:0;padding:18px;overflow-y:auto;background:#fff}
+      .no-show-details-list{margin:0;padding:12px 20px;background:#fff;border:1.5px solid #b5d2e7;border-radius:16px;box-shadow:0 4px 12px rgba(0,46,74,.05)}
+      .no-show-details-row{padding:10px 0;display:grid;grid-template-columns:180px minmax(0,1fr);gap:12px;border-bottom:1px solid #e1edf6}
+      .no-show-details-row:last-child{border-bottom:0}
+      .no-show-details-row dt{color:#244661;font-size:.86rem;font-weight:700;text-transform:uppercase}
+      .no-show-details-row dd{margin:0;color:#244661;font-size:.95rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
       .no-show-actions{display:flex;flex-wrap:wrap;gap:7px}
       .no-show-actions form{margin:0}
       .no-show-actions small{max-width:180px;white-space:normal}
@@ -322,6 +344,8 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
       .no-show-dialog-content input,.no-show-dialog-content select,.no-show-dialog-content textarea{width:100%;min-height:42px;padding:9px 11px;color:#092947;background:#fff;border:1px solid #bed4e5;border-radius:8px;font:inherit}
       .no-show-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
       .no-show-contact small{display:block;color:#42637e;white-space:normal}
+      @media(max-width:700px){body.role-app.staff .no-show-details-dialog{max-height:90dvh}.no-show-details-header{min-height:72px;padding:10px 13px}.no-show-details-icon{width:34px;height:34px}.no-show-details-divider{height:34px}.no-show-details-header h2{font-size:1.1rem}.no-show-details-header p{font-size:.82rem}.no-show-details-body{padding:12px}.no-show-details-list{padding:8px 14px}.no-show-details-row{grid-template-columns:120px minmax(0,1fr);gap:8px;padding:9px 0}}
+      @media(max-width:480px){.no-show-details-header{padding:10px 12px}.no-show-details-title-group{gap:9px}.no-show-details-icon{width:30px;height:30px}.no-show-details-divider{height:32px}.no-show-details-header h2{font-size:1.05rem}.no-show-details-header p{font-size:.78rem}.no-show-details-close{width:34px;height:34px}.no-show-details-row{grid-template-columns:100px minmax(0,1fr);font-size:.8rem}}
     </style>
     <?php if ($error !== ''): ?><div class="notice error" role="alert"><?= e($error) ?></div><?php endif; ?>
     <?php if ($success !== ''): ?><div class="notice success" role="status"><?= e($success) ?></div><?php endif; ?>
@@ -336,7 +360,7 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
               <tr><td colspan="8"><div class="empty-state-box"><strong>No No-Show appointments</strong><small>Appointments marked as No Show will appear here for follow-up.</small></div></td></tr>
             <?php else: ?>
               <?php foreach ($appointments as $appointment): ?>
-                <tr>
+                <tr class="no-show-detail-row" tabindex="0" aria-haspopup="dialog" aria-label="View no-show appointment details">
                   <td><?= e($appointment['pet_name']) ?></td>
                   <td><?= e($appointment['owner_name']) ?></td>
                   <td class="no-show-contact">
@@ -363,6 +387,28 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
         </table>
       </div>
     </section>
+
+    <dialog class="no-show-details-dialog" id="no-show-details-dialog" aria-labelledby="no-show-details-title" aria-describedby="no-show-details-subtitle">
+      <div class="no-show-details-shell">
+        <header class="no-show-details-header">
+          <div class="no-show-details-title-group">
+            <svg class="no-show-details-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M12 7h18l7 7v27H12z"></path>
+              <path d="M30 7v8h7M18 23h13M18 29h13M18 35h8"></path>
+            </svg>
+            <span class="no-show-details-divider" aria-hidden="true"></span>
+            <div>
+              <h2 id="no-show-details-title">No-show appointment details</h2>
+              <p id="no-show-details-subtitle"></p>
+            </div>
+          </div>
+          <button class="no-show-details-close" type="button" aria-label="Close appointment details" data-close-no-show-details>&times;</button>
+        </header>
+        <div class="no-show-details-body">
+          <dl class="no-show-details-list" id="no-show-details-list"></dl>
+        </div>
+      </div>
+    </dialog>
 
     <dialog class="no-show-dialog" id="no-show-reschedule-dialog" aria-labelledby="no-show-reschedule-title">
       <form method="post">
@@ -407,6 +453,47 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
     </dialog>
     <script>
       (function () {
+        var detailsDialog = document.getElementById('no-show-details-dialog');
+        var detailsSubtitle = document.getElementById('no-show-details-subtitle');
+        var detailsList = document.getElementById('no-show-details-list');
+        function openNoShowDetails(row) {
+          var headers = Array.prototype.slice.call(row.closest('table').querySelectorAll('thead th'));
+          var cells = Array.prototype.slice.call(row.querySelectorAll('td'));
+          var petName = cells.length ? cells[0].textContent.trim() : '';
+          var visitDate = cells.length > 4 ? cells[4].textContent.trim() : '';
+          detailsSubtitle.textContent = [petName, visitDate].filter(Boolean).join(' · ');
+          detailsList.replaceChildren();
+          headers.forEach(function (header, index) {
+            if (!cells[index] || header.textContent.trim().toLowerCase() === 'actions') return;
+            var detailRow = document.createElement('div');
+            detailRow.className = 'no-show-details-row';
+            var label = document.createElement('dt');
+            label.textContent = header.textContent.trim();
+            var value = document.createElement('dd');
+            value.textContent = cells[index].textContent.trim().replace(/\s+/g, ' ');
+            detailRow.append(label, value);
+            detailsList.appendChild(detailRow);
+          });
+          detailsDialog.showModal();
+        }
+        document.querySelectorAll('.no-show-detail-row').forEach(function (row) {
+          row.addEventListener('click', function (event) {
+            if (event.target.closest('button, a, input, select, textarea, form, label')) return;
+            openNoShowDetails(row);
+          });
+          row.addEventListener('keydown', function (event) {
+            if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+            event.preventDefault();
+            openNoShowDetails(row);
+          });
+        });
+        detailsDialog.querySelector('[data-close-no-show-details]').addEventListener('click', function () {
+          detailsDialog.close();
+        });
+        detailsDialog.addEventListener('click', function (event) {
+          if (event.target === detailsDialog) detailsDialog.close();
+        });
+
         var rescheduleDialog = document.getElementById('no-show-reschedule-dialog');
         var cancelDialog = document.getElementById('no-show-cancel-dialog');
         document.querySelectorAll('[data-open-reschedule]').forEach(function (button) {

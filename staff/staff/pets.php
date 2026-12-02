@@ -437,11 +437,13 @@ role_render(
         echo '<div class="notice success" role="status">' . e($success) . '</div>';
     }
     ?>
-    <nav class="record-tabs" aria-label="Client and pet records">
-      <a class="record-tab" href="owners.php">Pet owners</a>
-      <a class="record-tab" href="pets.php" aria-current="page">Pets</a>
-    </nav>
-    <section class="panel pet-register-panel">
+    <section class="panel clients-pets-workspace">
+      <div class="panel-body clients-pets-workspace-body">
+        <nav class="record-tabs clients-pets-tabs" aria-label="Client and pet records">
+          <a class="record-tab" href="owners.php">Pet owners</a>
+          <a class="record-tab" href="pets.php" aria-current="page">Pets</a>
+        </nav>
+        <section class="panel pet-register-panel">
       <div class="panel-header"><h2>Pet register</h2><span class="data-count"><?= count($rows) ?> pets</span></div>
       <div class="panel-body pet-panel-body">
         <div class="pet-toolbar">
@@ -501,6 +503,8 @@ role_render(
           </table>
         </div>
       </div>
+        </section>
+      </div>
     </section>
 
     <dialog id="pet-dialog" aria-labelledby="pet-title">
@@ -545,6 +549,11 @@ role_render(
       </form>
     </dialog>
     <style>
+      .clients-pets-workspace-body{padding:14px}
+      .clients-pets-workspace-body>.panel{margin:0;box-shadow:none}
+      .clients-pets-tabs{width:max-content;max-width:100%;margin:0 0 14px;padding:0;display:flex;gap:10px;overflow-x:auto;background:transparent;border:0;border-radius:0}
+      .clients-pets-tabs .record-tab{min-height:48px;padding:12px 22px;color:#164e70;background:#e6f0f7;border-radius:999px;font-size:.95rem}
+      .clients-pets-tabs .record-tab[aria-current=page]{color:#164e70;background:#bdd5e7;box-shadow:none}
       .pet-name-cell{min-width:160px;display:table-cell}
       .pet-thumb{width:42px;height:42px;margin-right:9px;display:inline-grid;place-items:center;vertical-align:middle;object-fit:cover;border:1px solid #d7e8f5;border-radius:50%}
       .pet-thumb-empty{color:#015b8c;background:#eaf3fa;font-weight:700}
@@ -557,7 +566,8 @@ role_render(
       .pet-toolbar>.button{flex:none;min-height:41px}
       .pet-table-wrap{flex:none;min-height:0;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#91abc0 #edf3f8}
       .pet-register-table{width:100%;min-width:900px;table-layout:fixed}
-      .pet-register-table th{position:sticky;top:0;z-index:1}
+      .pet-register-table thead th{position:sticky;top:0;z-index:1;padding:16px 18px;font-size:.82rem}
+      .pet-register-table tbody td{padding:20px 18px;font-size:.95rem;line-height:1.45}
       .pet-register-table th:nth-child(1){width:21%}.pet-register-table th:nth-child(2){width:19%}
       .pet-register-table th:nth-child(3){width:23%}.pet-register-table th:nth-child(4){width:11%}
       .pet-register-table th:nth-child(5){width:14%}.pet-register-table th:nth-child(6){width:12%}
@@ -574,7 +584,7 @@ role_render(
       .dialog-close{width:34px;height:34px;padding:0;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);border-radius:8px;font-size:1.35rem;line-height:1;cursor:pointer}
       .dialog-close:hover{background:rgba(255,255,255,.15)}
       .form-grid .full{grid-column:1/-1}
-      @media(max-width:600px){.pet-panel-body{height:auto;padding:12px}.pet-search-row .field{flex-basis:100%}.pet-search-count{min-height:0}.pet-toolbar>.button{align-self:flex-end}.pet-register-table{min-width:850px}}
+      @media(max-width:600px){.clients-pets-workspace-body{padding:10px}.pet-panel-body{height:auto;padding:12px}.pet-search-row .field{flex-basis:100%}.pet-search-count{min-height:0}.pet-toolbar>.button{align-self:flex-end}.pet-register-table{min-width:850px}.pet-register-table thead th{padding:13px 14px}.pet-register-table tbody td{padding:16px 14px}}
     </style>
     <script>
       (function () {

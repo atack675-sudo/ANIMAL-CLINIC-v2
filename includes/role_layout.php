@@ -156,8 +156,8 @@ function role_render(string $role, array $active, string $title, string $subtitl
             ['owners', 'Clients & Pets', $staffPagePrefix . 'owners.php'],
             ['services', 'Services', $staffPagePrefix . 'services.php'],
             ['billing', 'Billing', $staffPagePrefix . 'billing.php'],
+            ['no_shows', 'Missed Appointments', $staffPagePrefix . 'no_shows.php'],
             ['settings', 'Settings', $staffPagePrefix . 'settings.php'],
-            ['no_shows', 'No-Shows / Needs Reschedule', $staffPagePrefix . 'no_shows.php'],
         ],
         'vet' => [
             ['dashboard', 'Dashboard', 'vet_dashboard.php'],
@@ -325,6 +325,7 @@ function role_render(string $role, array $active, string $title, string $subtitl
     .panel-header h2{margin:0;color:inherit;font-size:1rem}.panel-body{min-width:0;padding:16px}.data-count{color:#eaf3fa;font-size:.8rem;font-weight:700}
     .table-wrap{width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;background:#fff;border:1px solid var(--grid-strong);border-radius:10px}
     .records-table{width:100%;min-width:640px;table-layout:fixed;border-collapse:separate;border-spacing:0;text-align:left}
+    .staff-dashboard-appointments-wrap{min-height:260px}
     .records-table th,.records-table td{padding:12px 14px;overflow:hidden;border-right:1px solid var(--grid-line);border-bottom:1px solid var(--grid-line);text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
     .records-table th:last-child,.records-table td:last-child{border-right:0}
     .records-table thead th{position:sticky;top:0;z-index:1;color:var(--blue-900);background:linear-gradient(180deg,#e4f1fb,#cfe5f5);border-bottom:2px solid var(--grid-strong);border-right-color:#b5d2e7;font-size:.77rem;font-weight:700;letter-spacing:.02em;text-transform:uppercase}

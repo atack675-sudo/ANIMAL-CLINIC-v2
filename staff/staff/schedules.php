@@ -212,6 +212,57 @@ role_render(
     'Veterinarian Schedules',
     $canManageSchedules ? 'Manage schedules granted by clinic administration' : 'View approved veterinarian schedules',
     function (array $context) use ($days, $error, $success, $vetId, $vets, $selectedVet, $scheduleByDay, $breaksByDay, $canManageSchedules): void {
+    ?>
+    <style>
+      .schedule-page .schedule-picker-panel .panel-body{padding:18px 22px}
+      .schedule-picker-form{max-width:760px;grid-template-columns:minmax(0,1fr)}
+      .schedule-picker-field{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;gap:12px}
+      .schedule-picker-field label{color:#244661;font-size:.84rem;font-weight:700}
+      .schedule-picker-field select{width:100%;min-height:44px;padding:9px 38px 9px 12px;color:#17324d;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2317324d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 16px center;border:1px solid #b8d2e5;border-radius:9px;font:inherit;-webkit-appearance:none;appearance:none}
+      .schedule-picker-field select:focus{outline:3px solid rgba(2,132,199,.16);border-color:#0284c7}
+      .schedule-hours-header{flex-wrap:wrap;gap:14px}
+      .schedule-vet-status{padding:6px 11px;display:inline-flex;align-items:center;gap:7px;color:#e8f7ef;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);border-radius:999px;font-size:.76rem;font-weight:700;white-space:nowrap}
+      .schedule-vet-status::before{width:8px;height:8px;display:inline-block;background:#55d49a;border-radius:50%;content:""}
+      .schedule-vet-status.is-unavailable::before{background:#ffbd66}
+      .schedule-page .schedule-view-intro{margin:0 0 14px;padding:11px 14px;color:#42637e;background:#f2f8fc;border-left:3px solid #64a7d2;border-radius:0 9px 9px 0;font-size:.82rem;line-height:1.45}
+      .schedule-page .schedule-view-table-wrap{min-height:0;margin-top:12px;border-radius:13px}
+      #schedule-view-table{min-width:680px}
+      #schedule-view-table th{padding:12px 16px}
+      #schedule-view-table td{padding:12px 16px}
+      #schedule-view-table .schedule-day-name{display:inline-flex;align-items:center;gap:10px;color:#173e5c;font-weight:700}
+      #schedule-view-table .schedule-day-badge{width:36px;height:32px;flex:none;display:inline-grid;place-items:center;color:#075985;background:#e4f2fc;border:1px solid #c6dfef;border-radius:9px;font-size:.68rem;font-weight:800;letter-spacing:.03em}
+      #schedule-view-table .schedule-hours-pill,#schedule-view-table .schedule-closed-pill{min-height:30px;padding:5px 10px;display:inline-flex;align-items:center;gap:7px;border-radius:999px;font-size:.8rem;font-weight:700}
+      #schedule-view-table .schedule-hours-pill{color:#17623b;background:#e3f5e9;border:1px solid #c5e8d1}
+      #schedule-view-table .schedule-hours-pill::before{width:7px;height:7px;display:inline-block;background:#2c9b5b;border-radius:50%;content:""}
+      #schedule-view-table .schedule-closed-pill{color:#5d7182;background:#eef3f7;border:1px solid #dce7ef}
+      #schedule-view-table .schedule-closed-pill::before{width:7px;height:7px;display:inline-block;background:#9aaebd;border-radius:50%;content:""}
+      #schedule-view-table .schedule-break-pills{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px}
+      #schedule-view-table .schedule-break-pill{padding:5px 9px;display:inline-flex;color:#795313;background:#fff5d9;border:1px solid #f1dfaa;border-radius:8px;font-size:.78rem;font-weight:700;white-space:nowrap}
+      #schedule-view-table .schedule-no-breaks{color:#91a5b4}
+      #schedule-view-table tbody tr.is-open td:first-child{box-shadow:inset 4px 0 0 #28a36a}
+      #schedule-view-table tbody tr.is-closed td:first-child{box-shadow:inset 4px 0 0 #b6c6d2}
+      .schedule-page .schedule-week{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .schedule-page .schedule-day{padding:16px;border-color:#cbddea;border-radius:14px;box-shadow:0 3px 12px rgba(0,46,74,.04)}
+      .schedule-page .schedule-day:not(.is-off){border-top:3px solid #1686bf}
+      .schedule-page .schedule-day.is-off{border-style:dashed;background:#f7fafc}
+      .schedule-page .schedule-day-head{padding-bottom:10px;border-bottom:1px solid #e1edf6}
+      .schedule-page .schedule-day-head .hint{padding:4px 8px;color:#6b8193;background:#edf3f7;border-radius:999px;font-size:.72rem;font-weight:700}
+      .schedule-page .schedule-day:not(.is-off) .schedule-day-head .hint{color:#17623b;background:#e3f5e9}
+      .schedule-page .schedule-breaks{padding:12px;background:#f7fbfe;border:1px solid #e1edf6;border-radius:11px}
+      .schedule-page .break-row{padding:10px;background:#fff;border:1px solid #e1edf6;border-radius:10px}
+      .schedule-page .schedule-actions{padding-top:14px;border-top:1px solid #e1edf6}
+      @media(max-width:900px){.schedule-page .schedule-week{grid-template-columns:1fr}}
+      @media(max-width:760px){#schedule-view-table{min-width:0}}
+      @media(max-width:600px){
+        .schedule-page .schedule-picker-panel .panel-body{padding:14px}
+        .schedule-picker-field{grid-template-columns:1fr;gap:6px}
+        .schedule-vet-status{font-size:.68rem}
+        #schedule-view-table td{padding:11px 12px}
+        #schedule-view-table .schedule-break-pills{justify-content:flex-end}
+      }
+    </style>
+    <div class="schedule-page">
+    <?php
     if ($error !== '') {
         echo '<div class="notice error" role="alert">' . e($error) . '</div>';
     }
@@ -219,28 +270,34 @@ role_render(
         echo '<div class="notice success" role="status">' . e($success) . '</div>';
     }
     ?>
-    <section class="panel">
+    <section class="panel schedule-picker-panel">
       <div class="panel-header"><h2>Choose veterinarian</h2></div>
       <?php if (!$vets): ?>
         <div class="empty"><strong>No veterinarians are registered</strong><span>Add a veterinarian account before setting clinic hours.</span></div>
       <?php else: ?>
         <div class="panel-body">
-          <form method="get" class="form-grid">
-            <label class="field">Veterinarian
-              <select name="vet_id" onchange="this.form.submit()">
+          <form method="get" class="form-grid schedule-picker-form">
+            <div class="schedule-picker-field">
+              <label for="schedule-vet">Veterinarian</label>
+              <select id="schedule-vet" name="vet_id" onchange="this.form.submit()">
                 <?php foreach ($vets as $vet): ?>
                   <option value="<?= (int) $vet['vet_id'] ?>" <?= (int) $vet['vet_id'] === $vetId ? 'selected' : '' ?>><?= e($vet['full_name']) ?><?= empty($vet['is_available']) ? ' · unavailable' : '' ?></option>
                 <?php endforeach; ?>
               </select>
-            </label>
+            </div>
           </form>
         </div>
       <?php endif; ?>
     </section>
 
     <?php if ($selectedVet): ?>
-      <section class="panel">
-        <div class="panel-header"><h2>Weekly clinic hours · <?= e($selectedVet['full_name']) ?></h2></div>
+      <section class="panel schedule-hours-panel">
+        <div class="panel-header schedule-hours-header">
+          <h2>Weekly clinic hours · <?= e($selectedVet['full_name']) ?></h2>
+          <span class="schedule-vet-status<?= empty($selectedVet['is_available']) ? ' is-unavailable' : '' ?>">
+            <?= empty($selectedVet['is_available']) ? 'Not accepting bookings' : 'Accepting bookings' ?>
+          </span>
+        </div>
         <div class="panel-body">
           <?php if ($canManageSchedules): ?>
           <p class="form-note">Saved hours update real client booking availability. Existing active appointments must remain inside the working hours and outside breaks.</p>
@@ -297,9 +354,9 @@ role_render(
             <div class="schedule-actions"><button class="button" type="submit">Save weekly schedule</button></div>
           </form>
           <?php else: ?>
-          <p class="hint">These published hours guide staff and client booking. Schedule changes are controlled by clinic administration.</p>
-          <div class="table-wrap data-table-card">
-            <table class="records-table">
+          <p class="hint schedule-view-intro">These published hours guide staff and client booking. Schedule changes are controlled by clinic administration.</p>
+          <div class="table-wrap data-table-card schedule-view-table-wrap">
+            <table class="records-table schedule-view-table" id="schedule-view-table">
               <colgroup><col style="width:24%"><col style="width:31%"><col></colgroup>
               <thead><tr><th>Day</th><th>Working hours</th><th>Break periods</th></tr></thead>
               <tbody>
@@ -311,11 +368,33 @@ role_render(
                       $breakLabels[] = date('g:i A', strtotime((string) $break['start_time']))
                           . ' - ' . date('g:i A', strtotime((string) $break['end_time']));
                   }
+                  $workingHours = $current
+                      ? date('g:i A', strtotime((string) $current['start_time'])) . ' - ' . date('g:i A', strtotime((string) $current['end_time']))
+                      : '';
                   ?>
-                  <tr>
-                    <td data-label="Day"><?= e($label) ?></td>
-                    <td data-label="Working hours"><?= $current ? e(date('g:i A', strtotime((string) $current['start_time'])) . ' - ' . date('g:i A', strtotime((string) $current['end_time']))) : 'Closed' ?></td>
-                    <td data-label="Break periods"><?= $breakLabels ? e(implode(', ', $breakLabels)) : '—' ?></td>
+                  <tr class="<?= $current ? 'is-open' : 'is-closed' ?>">
+                    <td data-label="Day">
+                      <span class="schedule-day-name">
+                        <span class="schedule-day-badge" aria-hidden="true"><?= e(strtoupper(substr($label, 0, 3))) ?></span>
+                        <?= e($label) ?>
+                      </span>
+                    </td>
+                    <td data-label="Working hours">
+                      <?php if ($current): ?>
+                        <span class="schedule-hours-pill"><?= e($workingHours) ?></span>
+                      <?php else: ?>
+                        <span class="schedule-closed-pill">Closed</span>
+                      <?php endif; ?>
+                    </td>
+                    <td data-label="Break periods">
+                      <?php if ($breakLabels): ?>
+                        <span class="schedule-break-pills">
+                          <?php foreach ($breakLabels as $breakLabel): ?><span class="schedule-break-pill"><?= e($breakLabel) ?></span><?php endforeach; ?>
+                        </span>
+                      <?php else: ?>
+                        <span class="schedule-no-breaks">No breaks</span>
+                      <?php endif; ?>
+                    </td>
                   </tr>
                 <?php endforeach; ?>
               </tbody>
@@ -372,5 +451,6 @@ role_render(
       </script>
       <?php endif; ?>
     <?php endif; ?>
+    </div>
     <?php
 });

@@ -899,6 +899,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     $vetStatement = $pdo->prepare(sprintf($appointmentSelect, $vetWhere, $vetOffset));
     $vetStatement->execute($params);
     $vetRows = $vetStatement->fetchAll();
+    $defaultAppointmentGroup = $vetRows ? 'veterinary' : 'grooming';
 
     // ---- Summary numbers (not affected by the filters) ----
     $counts = array_fill_keys($allStatuses, 0);
@@ -978,14 +979,14 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         <label class="ap-field ap-search">Search
           <input type="search" name="q" value="<?= e($q) ?>" placeholder="Pet, owner, vet, groomer, service or #ID" autocomplete="off" maxlength="80">
         </label>
-        <label class="ap-field">Veterinarian
+        <label class="ap-field ap-veterinarian">Veterinarian
           <select name="vet">
             <option value="">All veterinarians</option>
             <?php foreach ($vets as $vet): ?><option value="<?= (int) $vet['vet_id'] ?>"<?= $vetFilter === (string) $vet['vet_id'] ? ' selected' : '' ?>><?= e($vet['full_name']) ?></option><?php endforeach; ?>
             <option value="none"<?= $vetFilter === 'none' ? ' selected' : '' ?>>Not yet assigned</option>
           </select>
         </label>
-        <label class="ap-field ap-list-only">Date
+        <label class="ap-field ap-list-only ap-date-filter">Date
           <select name="date">
             <option value="">All dates</option>
             <option value="today"<?= $dateFilter === 'today' ? ' selected' : '' ?>>Today</option>
@@ -993,7 +994,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
             <option value="past"<?= $dateFilter === 'past' ? ' selected' : '' ?>>Before today</option>
           </select>
         </label>
-        <label class="ap-field ap-list-only">Sort
+        <label class="ap-field ap-list-only ap-sort-filter">Sort
           <select name="sort">
             <option value="newest"<?= $sort === 'newest' ? ' selected' : '' ?>>Newest first</option>
             <option value="oldest"<?= $sort === 'oldest' ? ' selected' : '' ?>>Oldest first</option>
@@ -1031,24 +1032,28 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         <?php /* .ap-body keeps a constant minimum height, so the box never collapses when there is no data */ ?>
         <div class="ap-body">
         <?php if ($total > 0): ?>
+          <div class="ap-group-nav" role="tablist" aria-label="Appointment type">
+            <?php if ($vetRows): ?>
+              <button type="button" class="ap-group-tab" id="ap-tab-veterinary" role="tab" aria-controls="ap-group-veterinary" aria-selected="<?= $defaultAppointmentGroup === 'veterinary' ? 'true' : 'false' ?>" tabindex="<?= $defaultAppointmentGroup === 'veterinary' ? '0' : '-1' ?>" data-appointment-group="veterinary">Veterinary appointments</button>
+            <?php endif; ?>
+            <?php if ($groomingRows): ?>
+              <button type="button" class="ap-group-tab" id="ap-tab-grooming" role="tab" aria-controls="ap-group-grooming" aria-selected="<?= $defaultAppointmentGroup === 'grooming' ? 'true' : 'false' ?>" tabindex="<?= $defaultAppointmentGroup === 'grooming' ? '0' : '-1' ?>" data-appointment-group="grooming">Grooming appointments</button>
+            <?php endif; ?>
+          </div>
           <?php foreach ([
-              ['title' => 'Grooming service appointments', 'rows' => $groomingRows, 'is_grooming' => true, 'page' => $groomingPage, 'pages' => $groomingPages, 'page_key' => 'grooming_page'],
-              ['title' => 'Veterinary appointments', 'rows' => $vetRows, 'is_grooming' => false, 'page' => $vetPage, 'pages' => $vetPages, 'page_key' => 'vet_page'],
+              ['key' => 'grooming', 'id' => 'ap-group-grooming', 'tab_id' => 'ap-tab-grooming', 'title' => 'Grooming service appointments', 'rows' => $groomingRows, 'is_grooming' => true, 'page' => $groomingPage, 'pages' => $groomingPages, 'page_key' => 'grooming_page'],
+              ['key' => 'veterinary', 'id' => 'ap-group-veterinary', 'tab_id' => 'ap-tab-veterinary', 'title' => 'Veterinary appointments', 'rows' => $vetRows, 'is_grooming' => false, 'page' => $vetPage, 'pages' => $vetPages, 'page_key' => 'vet_page'],
           ] as $appointmentGroup): if (!$appointmentGroup['rows']) continue; ?>
-          <section class="ap-register-group">
-            <h3><?= e($appointmentGroup['title']) ?></h3>
+          <section class="ap-register-group" id="<?= e($appointmentGroup['id']) ?>" data-appointment-group="<?= e($appointmentGroup['key']) ?>" role="tabpanel" aria-labelledby="<?= e($appointmentGroup['tab_id']) ?>"<?= $appointmentGroup['key'] !== $defaultAppointmentGroup ? ' hidden' : '' ?>>
           <div class="ap-table-wrap data-table-card">
-            <table class="ap-table">
-              <colgroup><col style="width:50px"><col style="width:118px"><col style="width:105px"><col style="width:95px"><col style="width:215px"><col style="width:95px"><col style="width:105px"><col style="width:92px"><col style="width:125px"></colgroup>
+            <table class="ap-table ap-list-table">
+              <colgroup><col style="width:76px"><col style="width:150px"><col style="width:160px"><col style="width:160px"><col style="width:120px"><col style="width:190px"></colgroup>
               <thead>
                 <tr>
                   <th class="ap-col-id">ID</th>
                   <th>Date &amp; time</th>
                   <th>Pet</th>
                   <th>Owner</th>
-                  <th>Services</th>
-                  <th>Payment</th>
-                  <th><?= $appointmentGroup['is_grooming'] ? 'Groomer' : 'Veterinarian' ?></th>
                   <th>Status</th>
                   <th class="ap-col-actions">Actions</th>
                 </tr>
@@ -1074,8 +1079,37 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   $visibleStatus = !empty($r['picked_up_at'])
                       ? 'Picked up'
                       : ($pickupReady ? 'Ready for pickup' : (string) $r['status']);
+                  $providerLabel = $appointmentGroup['is_grooming'] ? 'Groomer' : 'Veterinarian';
+                  $assignedProvider = $appointmentGroup['is_grooming'] ? $r['groomer_name'] : $r['vet_name'];
+                  $providerName = $assignedProvider ?: 'To be assigned';
+                  $paymentSummary = !empty($r['payment_timing_preference'])
+                      ? 'Pay at clinic' . (!empty($r['preferred_payment_method']) ? ' · ' . $r['preferred_payment_method'] : '')
+                      : '—';
+                  $statusClass = !empty($r['picked_up_at'])
+                      ? 'complete'
+                      : ($pickupReady ? 'pickup-ready' : role_status_class((string) $r['status']));
+                  $detailWhen = date('D, M j, Y · g:i A', $ts) . ' · ' . (int) $r['duration_minutes'] . ' min';
+                  $pickupConfirmed = !empty($r['picked_up_at'])
+                      ? date('M j, Y, g:i A', strtotime((string) $r['picked_up_at']))
+                      : '';
               ?>
-                <tr data-status="<?= e($visibleStatus) ?>">
+                <tr class="ap-detail-row" tabindex="0" aria-label="Open appointment #<?= (int) $r['appointment_id'] ?> details"
+                    data-status="<?= e($visibleStatus) ?>"
+                    data-detail-id="<?= (int) $r['appointment_id'] ?>"
+                    data-detail-date="<?= e($detailWhen) ?>"
+                    data-detail-action-when="<?= e(date('D, M j, Y · g:i A', $ts)) ?>"
+                    data-detail-pet="<?= e($r['pet_name']) ?>"
+                    data-detail-photo="<?= e($photo) ?>"
+                    data-detail-owner="<?= e($r['owner_name']) ?>"
+                    data-detail-provider-label="<?= e($providerLabel) ?>"
+                    data-detail-provider="<?= e($providerName) ?>"
+                    data-detail-services="<?= e(json_encode(array_values($serviceList), $jsonFlags)) ?>"
+                    data-detail-payment="<?= e($paymentSummary) ?>"
+                    data-detail-status="<?= e($visibleStatus) ?>"
+                    data-detail-status-class="<?= e($statusClass) ?>"
+                    data-detail-pickup-confirmed="<?= e($pickupConfirmed) ?>"
+                    data-detail-can-approve="<?= $canApprove ? '1' : '0' ?>"
+                    data-detail-can-cancel="<?= $canCancel ? '1' : '0' ?>">
                   <td data-label="ID" class="ap-col-id"><span class="ap-id">#<?= (int) $r['appointment_id'] ?></span></td>
                   <td data-label="Date &amp; time" class="ap-nowrap">
                     <div class="ap-when">
@@ -1090,22 +1124,11 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                     </div>
                   </td>
                   <td data-label="Owner"><?= e($r['owner_name']) ?></td>
-                  <td data-label="Services"><div class="ap-chips"><?php if ($serviceList): foreach ($serviceList as $svc): ?><span class="ap-chip"><?= e($svc) ?></span><?php endforeach; else: ?><span class="ap-muted">—</span><?php endif; ?></div></td>
-                  <td data-label="Payment">
-                    <?php if (!empty($r['payment_timing_preference'])): ?>
-                      <div class="ap-pay"><b>Pay at clinic</b><em><?= e($r['preferred_payment_method'] ?? '') ?></em></div>
-                    <?php else: ?><span class="ap-muted">—</span><?php endif; ?>
-                  </td>
-                  <td data-label="<?= $appointmentGroup['is_grooming'] ? 'Groomer' : 'Veterinarian' ?>">
-                    <?php $assignedProvider = $appointmentGroup['is_grooming'] ? $r['groomer_name'] : $r['vet_name']; ?>
-                    <?= $assignedProvider ? e($assignedProvider) : '<span class="ap-muted">To be assigned</span>' ?>
-                  </td>
                   <td data-label="Status">
                     <?php if (!empty($r['picked_up_at'])): ?>
                       <span class="status complete">Picked up</span>
-                      <?php $pickupTimestamp = strtotime((string) $r['picked_up_at']); ?>
                       <small class="ap-muted ap-pickup-time">
-                        Confirmed <time datetime="<?= e(date('c', $pickupTimestamp)) ?>"><?= e(date('M j, Y, g:i A', $pickupTimestamp)) ?></time>
+                        Confirmed <time datetime="<?= e(date('c', strtotime((string) $r['picked_up_at']))) ?>"><?= e($pickupConfirmed) ?></time>
                       </small>
                     <?php else: ?>
                       <span class="status <?= e($pickupReady ? 'pickup-ready' : role_status_class($r['status'])) ?>"><?= e($visibleStatus) ?></span>
@@ -1171,11 +1194,11 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
           <?php endforeach; ?>
         <?php else: ?>
           <div class="ap-table-wrap data-table-card">
-            <table class="ap-table ap-table-empty" aria-hidden="true">
-              <colgroup><col style="width:50px"><col style="width:118px"><col style="width:105px"><col style="width:95px"><col style="width:215px"><col style="width:95px"><col style="width:105px"><col style="width:92px"><col style="width:125px"></colgroup>
+            <table class="ap-table ap-list-table ap-table-empty" aria-hidden="true">
+              <colgroup><col style="width:76px"><col style="width:150px"><col style="width:160px"><col style="width:160px"><col style="width:120px"><col style="width:190px"></colgroup>
               <thead>
                 <tr>
-                  <th class="ap-col-id">ID</th><th>Date &amp; time</th><th>Pet</th><th>Owner</th><th>Services</th><th>Payment</th><th>Veterinarian / Groomer</th><th>Status</th><th class="ap-col-actions">Actions</th>
+                  <th class="ap-col-id">ID</th><th>Date &amp; time</th><th>Pet</th><th>Owner</th><th>Status</th><th class="ap-col-actions">Actions</th>
                 </tr>
               </thead>
             </table>
@@ -1194,28 +1217,76 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       </div>
     </section>
 
-    <dialog id="detail-dialog" class="ap-dialog" aria-labelledby="det-title">
-      <div class="ap-dialog-head"><h2 id="det-title">Appointment</h2></div>
-      <div class="ap-dialog-body">
-        <dl class="ap-detail">
-          <div><dt>When</dt><dd id="det-when"></dd></div>
-          <div><dt>Pet</dt><dd id="det-pet"></dd></div>
-          <div><dt>Owner</dt><dd id="det-owner"></dd></div>
-          <div><dt>Veterinarian</dt><dd id="det-vet"></dd></div>
-          <div><dt>Services</dt><dd id="det-services"></dd></div>
-          <div><dt>Payment</dt><dd id="det-payment"></dd></div>
-          <div><dt>Status</dt><dd id="det-status"></dd></div>
-        </dl>
+    <dialog id="detail-dialog" class="ap-dialog ap-detail-dialog" aria-labelledby="det-title" aria-describedby="det-subtitle">
+      <div class="ap-detail-shell">
+        <header class="ap-detail-header">
+          <div class="ap-detail-title-group">
+            <svg class="ap-detail-title-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M10 8v7M28 8v7M7 15h24M8 11h20a3 3 0 0 1 3 3v12"></path>
+              <path d="M7 15v24a3 3 0 0 0 3 3h12"></path>
+              <circle cx="32" cy="31" r="10"></circle>
+              <path d="M32 25v6l4 2"></path>
+            </svg>
+            <span class="ap-detail-title-divider" aria-hidden="true"></span>
+            <div>
+              <h2 id="det-title">Appointment details</h2>
+              <p id="det-subtitle">Appointment information</p>
+            </div>
+          </div>
+          <button class="ap-detail-close" type="button" id="det-header-close" aria-label="Close appointment details">&times;</button>
+        </header>
+        <div class="ap-detail-body">
+          <aside class="ap-detail-sidebar">
+            <div class="ap-detail-photo-card" id="det-photo"></div>
+            <section class="ap-detail-status-block" aria-label="Appointment status">
+              <h3 class="ap-detail-status-heading">Status</h3>
+              <span class="status ap-detail-status" id="det-status"></span>
+              <small class="ap-detail-pickup-confirmed" id="det-pickup-confirmed" hidden></small>
+            </section>
+            <section class="ap-detail-status-block" aria-label="Payment">
+              <h3 class="ap-detail-status-heading">Payment</h3>
+              <span class="ap-detail-payment" id="det-payment"></span>
+            </section>
+          </aside>
+          <section class="ap-detail-main" aria-label="Appointment information">
+            <div class="ap-detail-identity" id="det-identity"></div>
+            <hr class="ap-detail-separator">
+            <section>
+              <h3 class="ap-detail-section-heading">
+                <span class="ap-detail-section-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"></circle><circle cx="12" cy="4.5" r="2"></circle><circle cx="18" cy="6" r="2"></circle><circle cx="20" cy="11" r="2"></circle><path d="M12 21c-3.5 0-7-2.8-7-6.2S7.5 9 12 9s7.5 2.4 7.5 5.8S15.5 21 12 21Z"></path></svg>
+                </span>
+                <span>Services</span>
+              </h3>
+              <ul class="ap-detail-services" id="det-services"></ul>
+            </section>
+          </section>
+        </div>
+        <div class="ap-dialog-actions">
+          <form method="post" id="det-approve" hidden>
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="appointment_id" id="det-approve-id">
+            <input type="hidden" name="action" value="approve">
+            <button class="button" type="submit">Approve</button>
+          </form>
+          <button class="button danger" type="button" id="det-cancel" hidden>Cancel appointment</button>
+          <button class="button secondary" type="button" id="det-close">Close</button>
+        </div>
       </div>
+    </dialog>
+
+    <dialog id="day-appointments-dialog" class="ap-dialog ap-day-dialog" aria-labelledby="day-appointments-title" aria-describedby="day-appointments-subtitle">
+      <header class="ap-day-header">
+        <div>
+          <h2 id="day-appointments-title">Appointments</h2>
+          <p id="day-appointments-subtitle"></p>
+        </div>
+        <button class="ap-detail-close" type="button" id="day-appointments-header-close" aria-label="Close day appointments">&times;</button>
+      </header>
+      <div class="ap-day-list" id="day-appointments-list"></div>
       <div class="ap-dialog-actions">
-        <form method="post" id="det-approve" hidden>
-          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-          <input type="hidden" name="appointment_id" id="det-approve-id">
-          <input type="hidden" name="action" value="approve">
-          <button class="button" type="submit">Approve</button>
-        </form>
-        <button class="button danger" type="button" id="det-cancel" hidden>Cancel appointment</button>
-        <button class="button secondary" type="button" id="det-close">Close</button>
+        <button class="button secondary" type="button" id="day-open-schedule">Open day schedule</button>
+        <button class="button secondary" type="button" id="day-appointments-close">Close</button>
       </div>
     </dialog>
 
@@ -1268,8 +1339,13 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .ap-resultbar strong{color:#002e4a}
       .ap-body{padding:18px 24px 24px;display:flex;flex-direction:column;min-height:440px}
       .ap-register-group{width:100%}
-      .ap-register-group + .ap-register-group{margin-top:22px}
-      .ap-register-group h3{margin:0 0 10px;color:#002e4a;font-size:.98rem}
+      .ap-register-group[hidden]{display:none}
+      .ap-register-group:not([hidden]) + .ap-register-group:not([hidden]){margin-top:22px}
+      .ap-group-nav{margin:0 0 16px;display:flex;flex-wrap:wrap;gap:8px}
+      .ap-group-tab{min-height:38px;padding:7px 14px;display:inline-flex;align-items:center;color:#315d7c;background:#e6f0f8;border:1px solid #d5e7f4;border-radius:999px;font:inherit;font-size:.84rem;font-weight:700;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
+      .ap-group-tab[aria-selected="true"]{color:#fff;background:#00649b;border-color:#00649b}
+      .ap-group-tab:hover:not([aria-selected="true"]),.ap-group-tab:focus-visible{color:#015b8c;background:#eaf3fa;border-color:#9fc5df}
+      .ap-group-tab:focus-visible{outline:3px solid rgba(2,132,199,.3);outline-offset:2px}
       .ap-register-group .ap-table-wrap{width:100%;margin:0;border-radius:12px}
       .ap-body > .ap-pager{margin-top:auto}
 
@@ -1326,6 +1402,57 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .ap-dialog-summary strong{color:#002e4a}.ap-dialog-summary span{color:#42637e;font-size:.86rem}
       .ap-dialog-note{margin:0;color:#5a7a92;font-size:.8rem}
       .ap-dialog-actions{padding:16px 22px 22px;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+      .ap-list-table{min-width:860px}
+      .ap-detail-row{cursor:pointer}
+      .ap-detail-row:focus-visible{outline:2px solid #1686bf;outline-offset:-2px}
+      .ap-detail-dialog{width:min(840px,calc(100vw - 32px));max-width:none;max-height:min(92dvh,760px);padding:0;overflow:hidden;color:#244661;background:#fff;border:1px solid #9fc5e1;border-radius:18px;box-shadow:0 20px 50px rgba(0,46,74,.25)}
+      .ap-detail-dialog::backdrop{background:rgba(0,30,55,.55)}
+      .ap-detail-shell{max-height:min(92dvh,760px);display:flex;flex-direction:column}
+      .ap-detail-header{min-height:88px;padding:15px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;color:#fff;background:linear-gradient(105deg,#015b8c,#002e4a)}
+      .ap-detail-title-group{min-width:0;display:flex;align-items:center;gap:16px}
+      .ap-detail-title-icon{width:46px;height:46px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2}
+      .ap-detail-title-divider{width:1px;height:44px;flex:none;background:rgba(255,255,255,.42)}
+      .ap-detail-header h2{margin:0;color:#fff;font-size:1.4rem;line-height:1.2}
+      .ap-detail-header p{margin:4px 0 0;color:#e7f2fa;font-size:.9rem;line-height:1.3}
+      .ap-detail-close{width:40px;height:40px;flex:none;color:#fff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.45);border-radius:9px;font-size:1.5rem;line-height:1;cursor:pointer}
+      .ap-detail-body{min-height:0;flex:1 1 auto;padding:18px;overflow-y:auto;display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;background:#fff}
+      .ap-detail-sidebar{min-width:0;display:grid;align-content:start;gap:12px}
+      .ap-detail-photo-card{width:100%;height:190px;overflow:hidden;background:#f1f7fc;border:1.5px solid #7694af;border-radius:18px}
+      .ap-detail-photo,.ap-detail-photo-fallback{width:100%;height:100%;display:grid;place-items:center;object-fit:cover;color:#244661;background:#e5f1f8;font-size:2rem;font-weight:600}
+      .ap-detail-photo{display:block}
+      .ap-detail-status-block{padding:0 2px;color:#244661}
+      .ap-detail-status-heading{margin:0 0 6px;padding-bottom:4px;color:#244661;border-bottom:1px solid #b5d2e7;font-size:.94rem;font-weight:700;line-height:1.25;text-transform:uppercase}
+      .ap-detail-status{min-height:34px;padding:6px 10px;display:inline-flex;align-items:center;color:#155c86;background:#e2f2fc;border-radius:999px;font-size:.84rem;font-weight:700;line-height:1.25}
+      .ap-detail-payment{max-width:100%;min-height:34px;padding:6px 10px;display:inline-flex;align-items:center;color:#155c86;background:#e2f2fc;border-radius:999px;font-size:.82rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere;word-break:break-word}
+      .ap-detail-pickup-confirmed{margin-top:5px;display:block;color:#56738a;font-size:.78rem}
+      .ap-detail-pickup-confirmed[hidden]{display:none}
+      .ap-detail-main{min-width:0;padding:20px 24px;background:#fff;border:1.5px solid #b5d2e7;border-radius:18px;box-shadow:0 4px 12px rgba(0,46,74,.05)}
+      .ap-detail-identity{display:grid;gap:7px}
+      .ap-detail-identity-row{display:grid;grid-template-columns:140px minmax(0,1fr);align-items:baseline;gap:8px;color:#244661;font-size:.93rem;line-height:1.35}
+      .ap-detail-identity-label{color:#244661;font-weight:700;text-transform:uppercase}
+      .ap-detail-identity-value{min-width:0;color:#244661;font-weight:600;overflow-wrap:anywhere}
+      .ap-detail-separator{height:1px;margin:13px 0;background:#9bbbd4;border:0}
+      .ap-detail-section-heading{margin:0 0 7px;display:flex;align-items:center;gap:11px;color:#244661;font-size:1.08rem;font-weight:700;line-height:1.3}
+      .ap-detail-section-icon{width:36px;height:36px;flex:none;display:grid;place-items:center;color:#fff;background:#0876c9;border-radius:50%}
+      .ap-detail-section-icon svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+      .ap-detail-services{margin:0;padding-left:27px;display:grid;gap:3px;color:#244661;font-size:.93rem;line-height:1.4;overflow-wrap:anywhere}
+      .ap-detail-dialog .ap-dialog-actions{padding:14px 18px;border-top:1px solid #d5e5f1;background:#f8fbfd}
+      .ap-day-dialog{width:min(620px,calc(100vw - 32px));max-width:none;max-height:90dvh;padding:0;overflow:hidden;color:#244661;background:#fff;border:1px solid #9fc5e1;border-radius:18px;box-shadow:0 20px 50px rgba(0,46,74,.25)}
+      .ap-day-dialog::backdrop{background:rgba(0,30,55,.55)}
+      .ap-day-header{min-height:78px;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;color:#fff;background:linear-gradient(105deg,#015b8c,#002e4a)}
+      .ap-day-header h2{margin:0;color:#fff;font-size:1.25rem}
+      .ap-day-header p{margin:4px 0 0;color:#e7f2fa;font-size:.86rem}
+      .ap-day-list{max-height:min(58dvh,520px);padding:14px;overflow-y:auto;display:grid;align-content:start;gap:8px}
+      .ap-day-item{width:100%;min-height:62px;padding:10px 12px;display:grid;grid-template-columns:90px minmax(0,1fr) auto;align-items:center;gap:12px;color:#244661;background:#fff;border:1px solid #d5e5f1;border-radius:11px;font:inherit;text-align:left;cursor:pointer}
+      .ap-day-item:hover,.ap-day-item:focus-visible{background:#f1f8fd;border-color:#80b8d9}
+      .ap-day-item:focus-visible{outline:3px solid rgba(2,132,199,.3);outline-offset:1px}
+      .ap-day-item-time{color:#155c86;font-size:.86rem;font-weight:800;white-space:nowrap}
+      .ap-day-item-pet{min-width:0;display:grid;gap:2px}
+      .ap-day-item-pet strong{color:#123d5c;font-size:.94rem;overflow-wrap:anywhere}
+      .ap-day-item-pet small{color:#56738a;font-size:.78rem;overflow-wrap:anywhere}
+      .ap-day-item .status{justify-self:end}
+      .ap-day-empty{margin:0;padding:24px 12px;color:#56738a;text-align:center}
+      .ap-day-dialog .ap-dialog-actions{padding:14px 18px;border-top:1px solid #d5e5f1;background:#f8fbfd}
 
       /* ---------- Responsive ---------- */
       @media(max-width:1100px){.ap-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.ap-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.ap-search{grid-column:1/-1}}
@@ -1348,6 +1475,42 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         .ap-actions{justify-content:flex-end}
       }
       @media(max-width:520px){.ap-stats,.ap-filters{grid-template-columns:1fr}.ap-search{grid-column:auto}}
+      @media(max-width:700px){
+        .ap-detail-dialog{max-height:90dvh}
+        .ap-detail-header{min-height:76px;padding:11px 15px}
+        .ap-detail-title-icon{width:38px;height:38px}
+        .ap-detail-title-divider{height:38px}
+        .ap-detail-header h2{font-size:1.2rem}
+        .ap-detail-header p{font-size:.82rem}
+        .ap-detail-body{grid-template-columns:minmax(0,1fr);padding:14px;gap:14px}
+        .ap-detail-sidebar{grid-template-columns:140px minmax(0,1fr);align-items:center;gap:14px}
+        .ap-detail-photo-card{height:140px}
+        .ap-detail-main{padding:16px}
+        .ap-detail-identity-row{grid-template-columns:125px minmax(0,1fr);font-size:.9rem}
+      }
+      @media(max-width:480px){
+        .ap-day-header{padding:12px 14px}
+        .ap-day-header h2{font-size:1.08rem}
+        .ap-day-list{padding:10px}
+        .ap-day-item{grid-template-columns:1fr auto;gap:5px 10px}
+        .ap-day-item-time{grid-column:1}
+        .ap-day-item-pet{grid-column:1}
+        .ap-day-item .status{grid-column:2;grid-row:1/3}
+        .ap-detail-header{padding:10px 12px}
+        .ap-detail-title-group{gap:9px}
+        .ap-detail-title-icon{width:30px;height:30px}
+        .ap-detail-title-divider{height:32px}
+        .ap-detail-header h2{font-size:1.05rem}
+        .ap-detail-header p{font-size:.76rem}
+        .ap-detail-close{width:34px;height:34px}
+        .ap-detail-sidebar{grid-template-columns:112px minmax(0,1fr);gap:10px}
+        .ap-detail-photo-card{height:112px}
+        .ap-detail-status-heading{font-size:.88rem}
+        .ap-detail-status{font-size:.8rem}
+        .ap-detail-main{padding:13px}
+        .ap-detail-identity-row,.ap-detail-services{font-size:.82rem}
+        .ap-detail-identity-row{grid-template-columns:100px minmax(0,1fr)}
+      }
       /* =========== Enhancements (same blue concept, same font sizes) =========== */
       .ap-panel{border:1px solid #d7e8f5;border-radius:20px;overflow:hidden;background:#fff;box-shadow:0 10px 28px rgba(0,46,74,.08)}
       .ap-filters{background:linear-gradient(180deg,#f7fbfe,#eff7fc)}
@@ -1436,9 +1599,10 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .cal-dow,.cal-cells{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
       .cal-dow{background:#f7fafc;border-bottom:1px solid #d5e5f1}
       .cal-dow span{padding:.55rem .4rem;color:#56738a;font-size:.78rem;font-weight:800;text-align:center}
-      .cal-cell{min-width:0;min-height:7.2rem;padding:.35rem;display:flex;flex-direction:column;gap:3px;border-right:1px solid #e3edf5;border-bottom:1px solid #e3edf5}
+      .cal-cell{min-width:0;min-height:7.2rem;padding:.35rem;display:flex;flex-direction:column;gap:3px;border-right:1px solid #e3edf5;border-bottom:1px solid #e3edf5;cursor:pointer}
       .cal-cell:nth-child(7n){border-right:0}
       .cal-cell.is-out{background:#fafcfd}
+      .cal-cell:hover{background:#f5faff}
       .cal-cell.is-out .cal-num{color:#a9bccb}
       .cal-num{width:1.7rem;height:1.7rem;padding:0;display:inline-grid;place-items:center;color:#123d5c;background:transparent;border:0;border-radius:50%;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
       .cal-num:hover{background:#e0f2fe}
@@ -1455,14 +1619,14 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .ap-ev[data-status="Complete"],.ap-blk[data-status="Complete"]{--event-color:#23935b}
       .ap-ev[data-status="Cancelled"],.ap-blk[data-status="Cancelled"]{--event-color:#94a3b8}
       .ap-ev[data-status="Rejected"],.ap-blk[data-status="Rejected"]{--event-color:#c0392b}
-      .cal-day-scroll{overflow-x:auto}
-      .cal-day-grid{min-width:min(100%,640px);display:grid}
-      .cal-day-head{padding:.6rem .5rem;overflow:hidden;color:#123d5c;background:#f7fafc;border-bottom:1px solid #d5e5f1;border-left:1px solid #e3edf5;font-size:.84rem;font-weight:800;text-align:center;text-overflow:ellipsis;white-space:nowrap}
-      .cal-day-head:first-child{border-left:0}
+      .cal-day-scroll{overflow:auto;scrollbar-color:#9fc5df #eef6fc;scrollbar-width:thin}
+      .cal-day-grid{--cal-vet-column-min:9rem;min-width:min(100%,640px);display:grid}
+      .cal-day-head{padding:.55rem .45rem;overflow:hidden;color:#123d5c;background:linear-gradient(180deg,#fff,var(--vet-tint,#f2f7fb));border-top:3px solid var(--vet-accent,#b8d2e5);border-bottom:1px solid #c8ddeb;border-left:1px solid #d5e5f1;font-size:.8rem;font-weight:800;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+      .cal-day-head:first-child{border-left:0;border-top-color:transparent}
       .cal-times{position:relative}
       .cal-times span{position:absolute;right:.5rem;transform:translateY(-50%);color:#56738a;font-size:.68rem;font-weight:700;white-space:nowrap}
-      .cal-col{position:relative;border-left:1px solid #e3edf5;background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 55px,#e3edf5 55px,#e3edf5 56px)}
-      .cal-off{position:absolute;z-index:1;right:0;left:0;background:repeating-linear-gradient(135deg,#f1f5f8 0 6px,#e8eef3 6px 12px);pointer-events:none}
+      .cal-col{position:relative;border-left:1px solid #d5e5f1;background-color:var(--vet-tint,#fff);background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 47px,rgba(86,115,138,.16) 47px,rgba(86,115,138,.16) 48px)}
+      .cal-off{position:absolute;z-index:1;right:0;left:0;background:repeating-linear-gradient(135deg,rgba(255,255,255,.72) 0 6px,rgba(55,83,105,.1) 6px 12px);pointer-events:none}
       .cal-off.full{display:grid;place-items:center;color:#7b97ad;font-size:.78rem;font-weight:800}
       .cal-rest{position:absolute;z-index:1;right:0;left:0;background:repeating-linear-gradient(45deg,#fffbeb 0 5px,#fdf0c4 5px 10px);border-block:1px solid #f1d98a;pointer-events:none}
       .ap-blk{position:absolute;z-index:2;right:4px;left:4px;padding:.25rem .45rem;display:flex;flex-direction:column;align-items:flex-start;overflow:hidden;color:#fff;background:var(--event-color,#0284c7);border:0;border-radius:8px;font:inherit;font-size:.74rem;font-weight:700;line-height:1.3;text-align:left;cursor:pointer;box-shadow:0 2px 6px rgba(0,46,74,.2)}
@@ -1479,23 +1643,29 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .ap-filter-panel .ap-tab.is-active{color:#fff;background:#0284c7;border-color:#0284c7}
       .ap-filter-panel .ap-tab-n{min-width:1.35rem;padding:1px 7px;background:#eaf3fa}
       .ap-filter-panel .ap-tab.is-active .ap-tab-n{color:#015b8c;background:#d9edf9}
+      .ap-filter-panel .ap-filters:not(.is-calendar){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+      .ap-filter-panel .ap-filters:not(.is-calendar) .ap-search,
+      .ap-filter-panel .ap-filters:not(.is-calendar) .ap-veterinarian,
+      .ap-filter-panel .ap-filters:not(.is-calendar) .ap-date-filter{grid-column:span 2}
       .ap-filter-panel .ap-filters{padding:14px 0 0;display:grid;grid-template-columns:minmax(240px,1fr) repeat(3,minmax(150px,160px)) 72px;align-items:end;gap:12px;border:0;background:transparent}
       .ap-filter-panel .ap-filters.is-calendar{grid-template-columns:minmax(0,2.2fr) minmax(180px,1fr) auto}
       .ap-filter-panel .ap-field{width:100%;min-width:0;gap:6px;line-height:1.25}
       .ap-filter-panel .ap-field input,.ap-filter-panel .ap-field select{box-sizing:border-box;width:100%;height:44px;min-height:44px}
       .ap-filter-panel .ap-field select{-webkit-appearance:none;appearance:none;padding-right:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22m4 6 4 4 4-4%22 fill=%22none%22 stroke=%22%23092947%22 stroke-width=%221.7%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 13px center;background-size:14px}
       .ap-filter-panel .ap-reset{min-width:72px;height:44px;min-height:44px;align-self:end;justify-content:center}
+      .ap-filter-panel .ap-filters:not(.is-calendar) .ap-reset{grid-column:4;justify-self:end}
       .ap-filter-panel .ap-resultbar{padding:8px 0 0;color:#42637e;background:transparent;border:0;font-size:.78rem;text-align:right}
       @media(max-width:1100px){
-        .ap-filter-panel .ap-filters{grid-template-columns:minmax(0,1fr) repeat(3,minmax(115px,140px)) 72px}
+        .ap-filter-panel .ap-filters:not(.is-calendar){grid-template-columns:repeat(4,minmax(0,1fr))}
         .ap-filter-panel .ap-search{grid-column:auto}
         .ap-filter-panel .ap-filters.is-calendar{grid-template-columns:minmax(0,1.5fr) minmax(130px,1fr) auto}
         .ap-filter-panel .ap-filters.is-calendar .ap-search{grid-column:auto}
       }
       @media(max-width:760px){
         .ap-filter-panel{margin:14px;padding:12px}
-        .ap-filter-panel .ap-filters{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:12px}
-        .ap-filter-panel .ap-search{grid-column:1/-1}
+        .ap-filter-panel .ap-filters:not(.is-calendar){grid-template-columns:repeat(4,minmax(0,1fr))}
+        .ap-filter-panel .ap-filters{padding-top:12px}
+        .ap-filter-panel .ap-search{grid-column:auto}
         .ap-filter-panel .ap-reset{justify-self:end}
         .ap-filter-panel .ap-filters.is-calendar{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:12px}
         .ap-filter-panel .ap-filters.is-calendar .ap-search{grid-column:1/-1}
@@ -1504,15 +1674,26 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         .ap-ev{padding:.12rem .25rem;font-size:.62rem}
         .cal-title{min-width:0;font-size:1.05rem}
         .cal-legend{gap:.5rem}
+        .cal-day-grid{--cal-vet-column-min:8rem}
       }
       @media(max-width:520px){
         .ap-filter-panel{margin:12px;padding:10px}
-        .ap-filter-panel .ap-filters{grid-template-columns:1fr}
-        .ap-filter-panel .ap-search{grid-column:auto}
-        .ap-filter-panel .ap-reset{justify-self:stretch}
+        .ap-filter-panel .ap-filters:not(.is-calendar){grid-template-columns:1fr}
+        .ap-filter-panel .ap-filters:not(.is-calendar) .ap-search,
+        .ap-filter-panel .ap-filters:not(.is-calendar) .ap-veterinarian,
+        .ap-filter-panel .ap-filters:not(.is-calendar) .ap-date-filter,
+        .ap-filter-panel .ap-filters:not(.is-calendar) .ap-reset{grid-column:auto}
+        .ap-filter-panel .ap-filters:not(.is-calendar) .ap-reset{justify-self:stretch}
         .ap-filter-panel .ap-filters.is-calendar{grid-template-columns:1fr}
         .ap-filter-panel .ap-filters.is-calendar .ap-search{grid-column:auto}
         .ap-detail div{grid-template-columns:1fr;gap:2px}
+      }
+      @media(min-width:521px){
+        #ap-filters.is-calendar{display:grid;grid-template-columns:minmax(0,2fr) minmax(170px,1.2fr) 72px}
+        #ap-filters.is-calendar .ap-search,
+        #ap-filters.is-calendar .ap-veterinarian,
+        #ap-filters.is-calendar .ap-reset{grid-column:auto}
+        #ap-filters.is-calendar .ap-reset{justify-self:stretch}
       }
     </style>
     <script>
@@ -1533,17 +1714,30 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         return (hour % 12 || 12) + (minute ? ':' + pad(minute) : '') + (hour >= 12 ? 'p' : 'a');
       }
       function hourLabel(hour) { return (hour % 12 || 12) + ' ' + (hour >= 12 && hour < 24 ? 'PM' : 'AM'); }
+      function dayHeading(value) {
+        var date = parseYmd(value);
+        return dayLong[(date.getDay() + 6) % 7] + ', ' + monthNames[date.getMonth()] + ' ' + date.getDate() + ', ' + date.getFullYear();
+      }
 
       var TODAY = <?= json_encode(date('Y-m-d')) ?>;
       var VETS = <?= json_encode($vetList, $jsonFlags) ?>;
       var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       var dayShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      var HOUR = 56;
+      var dayLong = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      var HOUR = 48;
+      var vetPalette = [
+        { tint: '#c8dff8', accent: '#5795d1' },
+        { tint: '#d8c9f3', accent: '#8768cf' },
+        { tint: '#bce7dd', accent: '#32a694' },
+        { tint: '#f9dfbb', accent: '#db9a38' },
+        { tint: '#f4cbd3', accent: '#d97487' },
+        { tint: '#cee6ca', accent: '#6aa86a' }
+      ];
       var results = $('ap-results'), form = $('ap-filters'), calendar = $('ap-cal'), calendarBody = $('cal-body'), calendarTitle = $('cal-title');
-      var cancelDialog = $('cancel-dialog'), detailDialog = $('detail-dialog');
+      var cancelDialog = $('cancel-dialog'), detailDialog = $('detail-dialog'), dayAppointmentsDialog = $('day-appointments-dialog');
       var statusInput = form.elements['status'];
       var view = 'list', cursor = parseYmd(TODAY), timer = null, listController = null, calendarController = null;
-      var events = [], availability = {}, holiday = '';
+      var events = [], availability = {}, holiday = '', activeDay = '';
 
       function filterParams(includeListOnly) {
         var params = new URLSearchParams();
@@ -1664,16 +1858,65 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         for (var index = 0; index < range.weeks * 7; index++) {
           var date = new Date(range.start.getFullYear(), range.start.getMonth(), range.start.getDate() + index);
           var key = ymd(date), dayEvents = byDay[key] || [];
-          html += '<div class="cal-cell' + (date.getMonth() !== month ? ' is-out' : '') + (key === TODAY ? ' is-today' : '') + '">' +
-            '<button type="button" class="cal-num" data-goto-day="' + key + '" aria-label="Open ' + key + ' by veterinarian">' + date.getDate() + '</button>';
+          var label = dayHeading(key);
+          html += '<div class="cal-cell' + (date.getMonth() !== month ? ' is-out' : '') + (key === TODAY ? ' is-today' : '') +
+            '" data-day-details="' + key + '" title="Show appointments for ' + escAttr(label) + '">' +
+            '<button type="button" class="cal-num" data-day-details="' + key + '" aria-label="Show appointments for ' + escAttr(label) + '">' + date.getDate() + '</button>';
           dayEvents.slice(0, 3).forEach(function (event) {
             html += '<button type="button" class="ap-ev" data-status="' + escAttr(event.status) + '" data-id="' + event.id + '" title="' +
               escAttr(event.timeLabel + ' · ' + event.pet + ' · ' + (event.vet || 'Unassigned')) + '">' + esc(chipLabel(event)) + '</button>';
           });
-          if (dayEvents.length > 3) html += '<button type="button" class="cal-more" data-goto-day="' + key + '">+' + (dayEvents.length - 3) + ' more</button>';
+          if (dayEvents.length > 3) html += '<button type="button" class="cal-more" data-day-details="' + key +
+            '" aria-label="Show all ' + dayEvents.length + ' appointments for ' + escAttr(label) + '">+' + (dayEvents.length - 3) + ' more</button>';
           html += '</div>';
         }
         calendarBody.innerHTML = html + '</div>';
+      }
+      function openDayAppointments(dateValue) {
+        activeDay = dateValue;
+        var dayAppointments = events.filter(function (event) { return event.date === dateValue; });
+        var dayList = $('day-appointments-list');
+        dayList.replaceChildren();
+        $('day-appointments-title').textContent = dayHeading(dateValue);
+        $('day-appointments-subtitle').textContent = dayAppointments.length
+          ? dayAppointments.length + (dayAppointments.length === 1 ? ' appointment' : ' appointments')
+          : 'No appointments scheduled for this date.';
+
+        if (dayAppointments.length === 0) {
+          var emptyMessage = document.createElement('p');
+          emptyMessage.className = 'ap-day-empty';
+          emptyMessage.textContent = 'There are no appointments on this date.';
+          dayList.appendChild(emptyMessage);
+        }
+        dayAppointments.forEach(function (appointment) {
+          var item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'ap-day-item';
+          item.dataset.appointmentId = appointment.id;
+
+          var time = document.createElement('span');
+          time.className = 'ap-day-item-time';
+          time.textContent = appointment.timeLabel;
+          var petDetails = document.createElement('span');
+          petDetails.className = 'ap-day-item-pet';
+          var petName = document.createElement('strong');
+          petName.textContent = appointment.pet;
+          var ownerName = document.createElement('small');
+          ownerName.textContent = 'Owner: ' + appointment.owner;
+          petDetails.appendChild(petName);
+          petDetails.appendChild(ownerName);
+          var status = document.createElement('span');
+          var statusClass = String(appointment.status || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+          status.className = 'status ' + statusClass;
+          status.textContent = appointment.status || 'Unknown';
+
+          item.setAttribute('aria-label', appointment.timeLabel + ', ' + appointment.pet + ', ' + appointment.owner + ', ' + (appointment.status || 'Unknown'));
+          item.appendChild(time);
+          item.appendChild(petDetails);
+          item.appendChild(status);
+          dayList.appendChild(item);
+        });
+        dayAppointmentsDialog.showModal();
       }
       function renderDay() {
         var vetValue = form.elements['vet'].value;
@@ -1714,18 +1957,22 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         var height = (endHour - startHour) * HOUR, dayStart = startHour * 60;
         function px(minute) { return (minute - dayStart) / 60 * HOUR; }
 
-        var html = '<div class="cal-day-scroll"><div class="cal-day-grid" style="grid-template-columns:3.6rem repeat(' + columns.length + ',minmax(11rem,1fr))">';
+        var html = '<div class="cal-day-scroll"><div class="cal-day-grid" style="grid-template-columns:3.6rem repeat(' +
+          columns.length + ',minmax(var(--cal-vet-column-min,9rem),1fr))">';
         html += '<div class="cal-day-head"></div>';
-        columns.forEach(function (vet) {
-          html += '<div class="cal-day-head" title="' + escAttr(vet.name) + '">' + esc(vet.name) + '</div>';
+        columns.forEach(function (vet, index) {
+          var color = vetPalette[index % vetPalette.length];
+          html += '<div class="cal-day-head" style="--vet-tint:' + color.tint + ';--vet-accent:' + color.accent +
+            '" title="' + escAttr(vet.name) + '">' + esc(vet.name) + '</div>';
         });
         html += '<div class="cal-times" style="height:' + height + 'px">';
         for (var hour = startHour + 1; hour < endHour; hour++) {
           html += '<span style="top:' + ((hour - startHour) * HOUR) + 'px">' + hourLabel(hour) + '</span>';
         }
         html += '</div>';
-        columns.forEach(function (vet) {
+        columns.forEach(function (vet, index) {
           var hours = availability[vet.id], inner = '';
+          var color = vetPalette[index % vetPalette.length];
           if (vet.id !== 0) {
             if (holiday) {
               inner += '<div class="cal-off full" style="top:0;height:' + height + 'px">Clinic closed</div>';
@@ -1750,7 +1997,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
               esc(shortClock(start) + '–' + shortClock(start + event.minutes) + ' ' + event.pet) + '</span><small>' +
               esc(event.owner) + '</small></button>';
           });
-          html += '<div class="cal-col" style="height:' + height + 'px">' + inner + '</div>';
+          html += '<div class="cal-col" style="--vet-tint:' + color.tint + ';height:' + height + 'px">' + inner + '</div>';
         });
         calendarBody.innerHTML = html + '</div></div>';
       }
@@ -1803,6 +2050,44 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       form.addEventListener('change', function (event) {
         if (event.target.tagName === 'SELECT') refresh();
       });
+      function activateAppointmentGroup(group) {
+        var tabs = results.querySelectorAll('.ap-group-tab');
+        var panels = results.querySelectorAll('.ap-register-group');
+        var groupExists = false;
+        Array.prototype.forEach.call(tabs, function (tab) {
+          if (tab.dataset.appointmentGroup === group) groupExists = true;
+        });
+        if (!groupExists) return;
+        Array.prototype.forEach.call(tabs, function (tab) {
+          var selected = tab.dataset.appointmentGroup === group;
+          tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+          tab.tabIndex = selected ? 0 : -1;
+        });
+        Array.prototype.forEach.call(panels, function (panel) {
+          panel.hidden = panel.dataset.appointmentGroup !== group;
+        });
+      }
+      results.addEventListener('click', function (event) {
+        var tab = event.target.closest('.ap-group-tab');
+        if (tab && results.contains(tab)) {
+          activateAppointmentGroup(tab.dataset.appointmentGroup);
+        }
+      });
+      results.addEventListener('keydown', function (event) {
+        var tab = event.target.closest('.ap-group-tab');
+        if (!tab || !results.contains(tab)) return;
+        var tabs = Array.prototype.slice.call(results.querySelectorAll('.ap-group-tab'));
+        var index = tabs.indexOf(tab);
+        var nextIndex = index;
+        if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        tabs[nextIndex].focus();
+        activateAppointmentGroup(tabs[nextIndex].dataset.appointmentGroup);
+      });
       Array.prototype.forEach.call(document.querySelectorAll('.ap-tab'), function (tab) {
         tab.addEventListener('click', function () {
           statusInput.value = tab.dataset.status;
@@ -1829,26 +2114,115 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         $('cancel-confirm').textContent = rejecting ? 'Reject request' : 'Confirm cancellation';
         cancelDialog.showModal();
       }
-      function openDetail(id) {
-        var appointment = events.filter(function (event) { return event.id === id; })[0];
-        if (!appointment) return;
-        $('det-title').textContent = 'Appointment #' + appointment.id;
-        $('det-when').textContent = appointment.when + ' · ' + appointment.minutes + ' min';
-        $('det-pet').textContent = appointment.pet;
-        $('det-owner').textContent = appointment.owner;
-        $('det-vet').textContent = appointment.vet || 'To be assigned';
-        $('det-services').textContent = appointment.services || '—';
+      function appendDetailIdentity(container, label, value) {
+        var row = document.createElement('div');
+        row.className = 'ap-detail-identity-row';
+        var name = document.createElement('span');
+        name.className = 'ap-detail-identity-label';
+        name.textContent = label;
+        var content = document.createElement('span');
+        content.className = 'ap-detail-identity-value';
+        content.textContent = value || '—';
+        row.appendChild(name);
+        row.appendChild(content);
+        container.appendChild(row);
+      }
+      function showAppointmentDetails(appointment) {
+        var petName = appointment.pet || 'Pet';
+        var appointmentWhen = appointment.when || '—';
+        var detailId = String(appointment.id);
+        var identity = $('det-identity');
+        var photo = $('det-photo');
+        var services = $('det-services');
+        identity.replaceChildren();
+        photo.replaceChildren();
+        services.replaceChildren();
+
+        $('det-subtitle').textContent = 'Appointment #' + detailId + ' · ' + appointmentWhen;
+        if (appointment.photo) {
+          var image = document.createElement('img');
+          image.className = 'ap-detail-photo';
+          image.src = appointment.photo;
+          image.alt = petName;
+          photo.appendChild(image);
+        } else {
+          var fallback = document.createElement('span');
+          fallback.className = 'ap-detail-photo-fallback';
+          fallback.textContent = petName.charAt(0).toUpperCase();
+          photo.appendChild(fallback);
+        }
+
+        appendDetailIdentity(identity, 'Appointment ID', '#' + detailId);
+        appendDetailIdentity(identity, 'Date & Time', appointmentWhen);
+        appendDetailIdentity(identity, 'Pet', petName);
+        appendDetailIdentity(identity, 'Owner', appointment.owner || '—');
+        appendDetailIdentity(identity, appointment.providerLabel || 'Veterinarian', appointment.provider || 'To be assigned');
+
+        var status = $('det-status');
+        status.className = 'status ap-detail-status ' + (appointment.statusClass || String(appointment.status || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
+        status.textContent = appointment.status || 'Unknown';
+        var pickupConfirmed = $('det-pickup-confirmed');
+        pickupConfirmed.hidden = !appointment.pickupConfirmed;
+        pickupConfirmed.textContent = appointment.pickupConfirmed ? 'Confirmed ' + appointment.pickupConfirmed : '';
         $('det-payment').textContent = appointment.payment || '—';
-        $('det-status').textContent = appointment.status;
+
+        var serviceNames = appointment.services;
+        if (typeof serviceNames === 'string') {
+          serviceNames = serviceNames ? serviceNames.split(',').map(function (service) { return service.trim(); }).filter(Boolean) : [];
+        }
+        if (!Array.isArray(serviceNames) || serviceNames.length === 0) serviceNames = ['—'];
+        serviceNames.forEach(function (service) {
+          var item = document.createElement('li');
+          item.textContent = service;
+          services.appendChild(item);
+        });
+
         $('det-approve').hidden = !appointment.canApprove;
-        $('det-approve-id').value = appointment.id;
+        $('det-approve-id').value = detailId;
         var cancelButton = $('det-cancel');
         cancelButton.hidden = !appointment.canCancel;
         cancelButton.onclick = function () {
           detailDialog.close();
-          openAppointmentAction('cancel', appointment.id, appointment.pet, appointment.owner, appointment.when);
+          openAppointmentAction('cancel', detailId, petName, appointment.owner || '', appointment.actionWhen || appointmentWhen);
         };
         detailDialog.showModal();
+      }
+      function openDetail(id) {
+        var event = events.filter(function (item) { return item.id === id; })[0];
+        if (!event) return;
+        showAppointmentDetails({
+          id: event.id,
+          when: event.when + ' · ' + event.minutes + ' min',
+          actionWhen: event.when,
+          pet: event.pet,
+          owner: event.owner,
+          providerLabel: 'Veterinarian',
+          provider: event.vet || 'To be assigned',
+          services: event.services,
+          payment: event.payment || '—',
+          status: event.status,
+          canApprove: event.canApprove,
+          canCancel: event.canCancel
+        });
+      }
+      function openListDetail(row) {
+        showAppointmentDetails({
+          id: row.dataset.detailId,
+          when: row.dataset.detailDate,
+          actionWhen: row.dataset.detailActionWhen,
+          pet: row.dataset.detailPet,
+          photo: row.dataset.detailPhoto,
+          owner: row.dataset.detailOwner,
+          providerLabel: row.dataset.detailProviderLabel,
+          provider: row.dataset.detailProvider,
+          services: JSON.parse(row.dataset.detailServices || '[]'),
+          payment: row.dataset.detailPayment,
+          status: row.dataset.detailStatus,
+          statusClass: row.dataset.detailStatusClass,
+          pickupConfirmed: row.dataset.detailPickupConfirmed,
+          canApprove: row.dataset.detailCanApprove === '1',
+          canCancel: row.dataset.detailCanCancel === '1'
+        });
       }
       calendar.addEventListener('click', function (event) {
         var item = event.target.closest('[data-id]');
@@ -1856,12 +2230,24 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
           openDetail(Number(item.dataset.id));
           return;
         }
-        var day = event.target.closest('[data-goto-day]');
-        if (day) {
-          cursor = parseYmd(day.dataset.gotoDay);
-          setView('day');
+        var dayDetails = event.target.closest('[data-day-details]');
+        if (dayDetails) {
+          openDayAppointments(dayDetails.dataset.dayDetails);
         }
       });
+      $('day-appointments-list').addEventListener('click', function (event) {
+        var item = event.target.closest('.ap-day-item');
+        if (!item) return;
+        dayAppointmentsDialog.close();
+        openDetail(Number(item.dataset.appointmentId));
+      });
+      $('day-open-schedule').addEventListener('click', function () {
+        dayAppointmentsDialog.close();
+        cursor = parseYmd(activeDay);
+        setView('day');
+      });
+      $('day-appointments-close').addEventListener('click', function () { dayAppointmentsDialog.close(); });
+      $('day-appointments-header-close').addEventListener('click', function () { dayAppointmentsDialog.close(); });
       results.addEventListener('click', function (event) {
         var page = event.target.closest('.ap-pager a');
         if (page) {
@@ -1870,10 +2256,22 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
           window.scrollTo({ top: 0 });
           return;
         }
+        var detailRow = event.target.closest('.ap-detail-row');
+        if (detailRow && results.contains(detailRow) && !event.target.closest('button, a, input, select, textarea, form')) {
+          openListDetail(detailRow);
+          return;
+        }
         var button = event.target.closest('.cancel-appt, .reject-appt');
         if (button) openAppointmentAction(button.classList.contains('reject-appt') ? 'reject' : 'cancel', button.dataset.id, button.dataset.pet, button.dataset.owner, button.dataset.when);
       });
+      results.addEventListener('keydown', function (event) {
+        var row = event.target.closest('.ap-detail-row');
+        if (!row || !results.contains(row) || event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        openListDetail(row);
+      });
       $('det-close').addEventListener('click', function () { detailDialog.close(); });
+      $('det-header-close').addEventListener('click', function () { detailDialog.close(); });
       $('cancel-keep').addEventListener('click', function () { cancelDialog.close(); });
       function lockForm(formElement, label) {
         formElement.addEventListener('submit', function () {

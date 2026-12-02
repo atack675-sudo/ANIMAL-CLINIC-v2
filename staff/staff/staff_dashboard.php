@@ -72,36 +72,40 @@ role_render('staff', ['dashboard'], 'Staff Dashboard', 'Today’s clinic activit
     <?php if ($dashboardError !== ''): ?>
       <p class="notice error" role="alert"><?= e($dashboardError) ?></p>
     <?php endif; ?>
-    <section class="stat-grid" aria-label="Clinic activity summary">
-      <article class="stat-card" style="--accent:#0284c7"><span class="stat-label">Today’s appointments</span><strong class="stat-value"><?= (int) $stats['today_appointments'] ?></strong></article>
-      <article class="stat-card" style="--accent:#b67815"><span class="stat-label">Pending requests</span><strong class="stat-value"><?= (int) $stats['pending_requests'] ?></strong></article>
-      <article class="stat-card" style="--accent:#6550a4"><span class="stat-label">Patients in clinic</span><strong class="stat-value"><?= (int) $stats['in_clinic'] ?></strong></article>
-      <article class="stat-card" style="--accent:#225d40"><span class="stat-label">Completed today</span><strong class="stat-value"><?= (int) $stats['completed_today'] ?></strong></article>
-    </section>
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Today’s appointments</h2>
-        <a class="button light small" href="appointments.php?date=today">View all</a>
-      </div>
-      <div class="table-wrap">
-        <table class="records-table">
-          <colgroup><col style="width:7rem"><col><col><col style="width:10rem"></colgroup>
-          <thead><tr><th>Time</th><th>Pet</th><th>Owner</th><th>Status</th></tr></thead>
-          <tbody>
-            <?php if ($appointments): ?>
-              <?php foreach ($appointments as $index => $appointment): ?>
-                <tr<?= $index % 2 ? ' class="alt"' : '' ?>>
-                  <td data-label="Time"><?= e(date('g:i A', strtotime($appointment['appointment_date']))) ?></td>
-                  <td data-label="Pet"><?= e($appointment['pet_name']) ?></td>
-                  <td data-label="Owner"><?= e($appointment['owner_name']) ?></td>
-                  <td data-label="Status"><span class="status <?= e(role_status_class($appointment['status'])) ?>"><?= e($appointment['status']) ?></span></td>
-                </tr>
-              <?php endforeach; ?>
-            <?php else: ?>
-              <tr class="empty-row"><td colspan="4"><div class="empty"><strong>No appointments scheduled today</strong>Upcoming visits will appear here.</div></td></tr>
-            <?php endif; ?>
-          </tbody>
-        </table>
+    <section class="panel staff-dashboard-overview" aria-label="Staff dashboard overview">
+      <div class="panel-body">
+        <section class="stat-grid" aria-label="Clinic activity summary">
+          <article class="stat-card" style="--accent:#0284c7"><span class="stat-label">Today’s appointments</span><strong class="stat-value"><?= (int) $stats['today_appointments'] ?></strong></article>
+          <article class="stat-card" style="--accent:#b67815"><span class="stat-label">Pending requests</span><strong class="stat-value"><?= (int) $stats['pending_requests'] ?></strong></article>
+          <article class="stat-card" style="--accent:#6550a4"><span class="stat-label">Patients in clinic</span><strong class="stat-value"><?= (int) $stats['in_clinic'] ?></strong></article>
+          <article class="stat-card" style="--accent:#225d40"><span class="stat-label">Completed today</span><strong class="stat-value"><?= (int) $stats['completed_today'] ?></strong></article>
+        </section>
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Today’s appointments</h2>
+            <a class="button light small" href="appointments.php?date=today">View all</a>
+          </div>
+          <div class="table-wrap staff-dashboard-appointments-wrap">
+            <table class="records-table">
+              <colgroup><col style="width:7rem"><col><col><col style="width:10rem"></colgroup>
+              <thead><tr><th>Time</th><th>Pet</th><th>Owner</th><th>Status</th></tr></thead>
+              <tbody>
+                <?php if ($appointments): ?>
+                  <?php foreach ($appointments as $index => $appointment): ?>
+                    <tr<?= $index % 2 ? ' class="alt"' : '' ?>>
+                      <td data-label="Time"><?= e(date('g:i A', strtotime($appointment['appointment_date']))) ?></td>
+                      <td data-label="Pet"><?= e($appointment['pet_name']) ?></td>
+                      <td data-label="Owner"><?= e($appointment['owner_name']) ?></td>
+                      <td data-label="Status"><span class="status <?= e(role_status_class($appointment['status'])) ?>"><?= e($appointment['status']) ?></span></td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php else: ?>
+                  <tr class="empty-row"><td colspan="4"><div class="empty"><strong>No appointments scheduled today</strong>Upcoming visits will appear here.</div></td></tr>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
     </section>
     <?php

@@ -246,18 +246,25 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
         echo '</div>';
     }
     ?>
-    <section class="panel" id="unbilled-visits">
+    <section class="panel billing-workspace">
+      <div class="panel-body billing-workspace-body">
+        <nav class="record-tabs billing-tabs" aria-label="Billing sections" role="tablist">
+          <button class="record-tab" id="billing-tab-unbilled" type="button" role="tab" aria-selected="true" aria-controls="unbilled-visits" data-billing-tab="unbilled">Completed visits awaiting invoices</button>
+          <button class="record-tab" id="billing-tab-invoices" type="button" role="tab" aria-selected="false" aria-controls="invoice-payments" data-billing-tab="invoices" tabindex="-1">Invoices &amp; Payments</button>
+          <button class="record-tab" id="billing-tab-history" type="button" role="tab" aria-selected="false" aria-controls="payment-history" data-billing-tab="history" tabindex="-1">Payment history</button>
+        </nav>
+    <section class="panel billing-tab-panel" id="unbilled-visits" role="tabpanel" tabindex="0" aria-labelledby="billing-tab-unbilled" data-billing-panel="unbilled">
       <div class="panel-header"><h2>Completed visits awaiting invoices</h2><span class="data-count"><?= count($unbilledAppointments) ?> visits</span></div>
       <?php if ($unbilledAppointments): ?>
-        <div class="panel-body"><label class="field" style="max-width:420px">Search completed visits<input id="unbilled-search" type="search" placeholder="Search pet, owner or service"></label></div>
-        <div class="table-wrap data-table-card">
+        <div class="panel-body"><label class="field billing-search-field">Search completed visits<input id="unbilled-search" type="search" placeholder="Search pet, owner or service"></label></div>
+        <div class="table-wrap billing-table-viewport">
           <table class="records-table">
             <colgroup><col style="width:16%"><col style="width:28%"><col style="width:31%"><col></colgroup>
             <thead><tr><th>Date</th><th>Pet / Owner</th><th>Services</th><th>Action</th></tr></thead>
             <tbody>
               <?php foreach ($unbilledAppointments as $appointment): ?>
                 <?php $searchText = strtolower($appointment['pet_name'] . ' ' . $appointment['owner_name'] . ' ' . $appointment['service_names']); ?>
-                <tr data-unbilled-row data-search="<?= e($searchText) ?>">
+                <tr class="billing-detail-row" tabindex="0" aria-haspopup="dialog" aria-label="View completed visit details" data-billing-detail-title="Completed visit details" data-unbilled-row data-search="<?= e($searchText) ?>">
                   <td data-label="Date"><?= e(date('M j, Y g:i A', strtotime($appointment['appointment_date']))) ?></td>
                   <td data-label="Pet / Owner"><?= e($appointment['pet_name']) ?><br><span class="hint"><?= e($appointment['owner_name']) ?></span></td>
                   <td data-label="Services"><?= e($appointment['service_names'] !== '' ? $appointment['service_names'] : '—') ?></td>
@@ -276,7 +283,7 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
           </table>
         </div>
       <?php else: ?>
-        <div class="table-wrap data-table-card">
+        <div class="table-wrap billing-table-viewport">
           <table class="records-table">
             <colgroup><col style="width:16%"><col style="width:28%"><col style="width:31%"><col></colgroup>
             <thead><tr><th>Date</th><th>Pet / Owner</th><th>Services</th><th>Action</th></tr></thead>
@@ -286,10 +293,10 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
       <?php endif; ?>
     </section>
 
-    <section class="panel">
+    <section class="panel billing-tab-panel" id="invoice-payments" role="tabpanel" tabindex="0" aria-labelledby="billing-tab-invoices" data-billing-panel="invoices" hidden>
       <div class="panel-header">
         <h2>Invoices &amp; Payments</h2>
-        <div class="panel-actions"><span class="data-count"><?= count($invoices) ?> invoices</span><a class="button light small" href="#unbilled-visits">+ Add Invoice</a></div>
+        <div class="panel-actions"><span class="data-count"><?= count($invoices) ?> invoices</span><a class="button light small" href="#unbilled-visits" data-billing-open-unbilled>+ Add Invoice</a></div>
       </div>
       <?php if ($invoices): ?>
         <div class="panel-body">
@@ -305,14 +312,14 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
             </label>
           </div>
         </div>
-        <div class="table-wrap data-table-card">
+        <div class="table-wrap billing-table-viewport">
           <table class="records-table">
-            <colgroup><col style="width:12%"><col style="width:13%"><col style="width:21%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:12%"><col></colgroup>
+            <colgroup><col style="width:10%"><col style="width:12%"><col style="width:20%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:18%"></colgroup>
             <thead><tr><th>Invoice</th><th>Date</th><th>Client / Pet</th><th class="col-right">Total</th><th class="col-right">Paid</th><th class="col-right">Balance</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               <?php foreach ($invoices as $index => $invoice): ?>
                 <?php $searchText = strtolower($invoice['invoice_no'] . ' ' . $invoice['owner_name'] . ' ' . $invoice['pet_name']); ?>
-                <tr id="invoice-<?= (int) $invoice['invoice_id'] ?>"<?= $index % 2 ? ' class="alt"' : '' ?> data-invoice-row data-search="<?= e($searchText) ?>" data-status="<?= e(strtolower($invoice['payment_status'])) ?>">
+                <tr id="invoice-<?= (int) $invoice['invoice_id'] ?>" class="billing-detail-row<?= $index % 2 ? ' alt' : '' ?>" tabindex="0" aria-haspopup="dialog" aria-label="View invoice details" data-billing-detail-title="Invoice details" data-invoice-row data-search="<?= e($searchText) ?>" data-status="<?= e(strtolower($invoice['payment_status'])) ?>">
                   <td data-label="Invoice"><?= e($invoice['invoice_no']) ?></td>
                   <td data-label="Date"><?= e(date('M j, Y', strtotime($invoice['appointment_date']))) ?></td>
                   <td data-label="Client / Pet"><?= e($invoice['owner_name']) ?><br><span class="hint"><?= e($invoice['pet_name']) ?></span></td>
@@ -334,9 +341,9 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
           </table>
         </div>
       <?php else: ?>
-        <div class="table-wrap data-table-card">
+        <div class="table-wrap billing-table-viewport">
           <table class="records-table">
-            <colgroup><col style="width:12%"><col style="width:13%"><col style="width:21%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:12%"><col></colgroup>
+            <colgroup><col style="width:10%"><col style="width:12%"><col style="width:20%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:18%"></colgroup>
             <thead><tr><th>Invoice</th><th>Date</th><th>Client / Pet</th><th class="col-right">Total</th><th class="col-right">Paid</th><th class="col-right">Balance</th><th>Status</th><th>Action</th></tr></thead>
             <tbody><tr class="empty-row"><td colspan="8"><div class="empty"><strong>No invoices have been generated</strong></div></td></tr></tbody>
           </table>
@@ -344,18 +351,18 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
       <?php endif; ?>
     </section>
 
-    <section class="panel payment-history-panel">
+    <section class="panel payment-history-panel billing-tab-panel" id="payment-history" role="tabpanel" tabindex="0" aria-labelledby="billing-tab-history" data-billing-panel="history" hidden>
       <div class="panel-header"><h2>Payment history</h2><span class="data-count">Latest <?= count($payments) ?> payments</span></div>
       <?php if ($payments): ?>
-        <div class="panel-body"><label class="field" style="max-width:420px">Search payments<input id="payment-search" type="search" placeholder="Search receipt, invoice, pet or method"></label></div>
-        <div class="table-wrap data-table-card payment-history-table-wrap">
+        <div class="panel-body"><label class="field billing-search-field">Search payments<input id="payment-search" type="search" placeholder="Search receipt, invoice, pet or method"></label></div>
+        <div class="table-wrap payment-history-table-wrap billing-table-viewport">
           <table class="records-table billing-payments-table">
-            <colgroup><col style="width:145px"><col style="width:180px"><col style="width:220px"><col style="width:140px"><col style="width:155px"><col style="width:125px"><col style="width:115px"><col style="width:200px"></colgroup>
+            <colgroup><col style="width:9%"><col style="width:12%"><col style="width:16%"><col style="width:9%"><col style="width:13%"><col style="width:9%"><col style="width:12%"><col style="width:20%"></colgroup>
             <thead><tr><th>Receipt</th><th>Date</th><th>Client / Pet</th><th>Invoice</th><th>Method</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               <?php foreach ($payments as $index => $payment): ?>
                 <?php $searchText = strtolower(($payment['receipt_no'] ?? '') . ' ' . ($payment['invoice_no'] ?? '') . ' ' . ($payment['owner_name'] ?? '') . ' ' . ($payment['pet_name'] ?? '') . ' ' . $payment['payment_method'] . ' ' . ($payment['void_reason'] ?? '')); ?>
-                <tr<?= $index % 2 ? ' class="alt"' : '' ?> data-payment-row data-search="<?= e($searchText) ?>">
+                <tr class="billing-detail-row<?= $index % 2 ? ' alt' : '' ?>" tabindex="0" aria-haspopup="dialog" aria-label="View payment details" data-billing-detail-title="Payment details" data-payment-row data-search="<?= e($searchText) ?>">
                   <td data-label="Receipt"><?= e($payment['receipt_no'] ?: '—') ?></td>
                   <td data-label="Date"><?= e(date('M j, Y g:i A', strtotime($payment['payment_date']))) ?></td>
                   <td data-label="Client / Pet"><?= e($payment['owner_name'] ?: '—') ?><br><span class="hint"><?= e($payment['pet_name'] ?: '—') ?></span></td>
@@ -380,15 +387,39 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
           </table>
         </div>
       <?php else: ?>
-        <div class="table-wrap data-table-card payment-history-table-wrap">
+        <div class="table-wrap payment-history-table-wrap billing-table-viewport">
           <table class="records-table billing-payments-table">
-            <colgroup><col style="width:145px"><col style="width:180px"><col style="width:220px"><col style="width:140px"><col style="width:155px"><col style="width:125px"><col style="width:115px"><col style="width:200px"></colgroup>
+            <colgroup><col style="width:9%"><col style="width:12%"><col style="width:16%"><col style="width:9%"><col style="width:13%"><col style="width:9%"><col style="width:12%"><col style="width:20%"></colgroup>
             <thead><tr><th>Receipt</th><th>Date</th><th>Client / Pet</th><th>Invoice</th><th>Method</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
             <tbody><tr class="empty-row"><td colspan="8"><div class="empty"><strong>No payments have been recorded</strong></div></td></tr></tbody>
           </table>
         </div>
       <?php endif; ?>
     </section>
+      </div>
+    </section>
+
+    <dialog class="billing-details-dialog" id="billing-details-dialog" aria-labelledby="billing-details-title" aria-describedby="billing-details-subtitle">
+      <div class="billing-details-shell">
+        <header class="billing-details-header">
+          <div class="billing-details-title-group">
+            <svg class="billing-details-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M12 7h18l7 7v27H12z"></path>
+              <path d="M30 7v8h7M18 23h13M18 29h13M18 35h8"></path>
+            </svg>
+            <span class="billing-details-divider" aria-hidden="true"></span>
+            <div>
+              <h2 id="billing-details-title">Billing details</h2>
+              <p id="billing-details-subtitle"></p>
+            </div>
+          </div>
+          <button class="billing-details-close" type="button" aria-label="Close billing details" data-close-billing-details>&times;</button>
+        </header>
+        <div class="billing-details-body">
+          <dl class="billing-details-list" id="billing-details-list"></dl>
+        </div>
+      </div>
+    </dialog>
 
     <dialog id="payment-dialog" aria-labelledby="payment-title">
       <div class="dialog-head">
@@ -435,19 +466,134 @@ role_render('staff', ['billing'], 'Billing', 'Generate invoices, record payments
       </form>
     </dialog>
     <style>
+      .billing-workspace-body{padding:14px}
+      .billing-workspace-body>.panel{margin:0;box-shadow:none}
+      .billing-tabs{margin-bottom:14px;padding:0;gap:10px;background:transparent;border:0;border-radius:0}
+      .billing-tabs .record-tab{min-height:48px;appearance:none;padding:12px 22px;color:#164e70;background:#e6f0f7;border:0;border-radius:999px;font:inherit;font-size:.95rem;font-weight:700;cursor:pointer}
+      .billing-tabs .record-tab[aria-selected=true]{color:#164e70;background:#bdd5e7;box-shadow:none}
+      .billing-tab-panel[hidden]{display:none!important}
+      .billing-tab-panel>.panel-header{min-height:64px;padding:18px 24px}
+      .billing-search-field{width:100%;max-width:none}
+      .billing-tab-panel>.panel-body{padding:16px;background:#f2f8fc;border-bottom:1px solid #cbdfee}
+      .billing-tab-panel>.table-wrap.billing-table-viewport{width:100%;height:360px;min-height:360px;max-height:360px;margin:0;overflow-x:auto;overflow-y:scroll;overscroll-behavior:contain;scrollbar-color:#8fb4cc #edf4f8;scrollbar-width:thin;background:transparent;border:0;border-radius:0;box-shadow:none}
+      .billing-table-viewport::-webkit-scrollbar{width:9px;height:9px}
+      .billing-table-viewport::-webkit-scrollbar-track{background:#edf4f8}
+      .billing-table-viewport::-webkit-scrollbar-thumb{background:#8fb4cc;border:2px solid #edf4f8;border-radius:999px}
+      .billing-detail-row{cursor:pointer}
+      .billing-detail-row:focus-visible{outline:2px solid #1686bf;outline-offset:-2px}
+      .billing-details-dialog{width:min(780px,calc(100vw - 32px));max-width:none;max-height:min(90vh,760px);padding:0;overflow:hidden;color:#244661;background:#fff;border:1px solid #9fc5e1;border-radius:22px;box-shadow:0 22px 58px rgba(0,46,74,.28)}
+      .billing-details-dialog::backdrop{background:rgba(0,30,55,.58);backdrop-filter:blur(2px)}
+      .billing-details-shell{max-height:inherit;display:flex;flex-direction:column}
+      .billing-details-header{min-height:82px;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px;color:#fff;background:linear-gradient(105deg,#015b8c,#002e4a)}
+      .billing-details-title-group{min-width:0;display:flex;align-items:center;gap:14px}
+      .billing-details-icon{width:42px;height:42px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2}
+      .billing-details-divider{width:1px;height:42px;flex:none;background:rgba(255,255,255,.42)}
+      .billing-details-header h2{margin:0;color:#fff;font-size:1.3rem;line-height:1.2}
+      .billing-details-header p{margin:4px 0 0;color:#e7f2fa;font-size:.92rem;line-height:1.3}
+      .billing-details-close{width:40px;height:40px;flex:none;color:#fff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.45);border-radius:9px;font-size:1.5rem;line-height:1;cursor:pointer}
+      .billing-details-body{min-height:0;padding:18px;overflow-y:auto;background:#fff}
+      .billing-details-list{margin:0;padding:12px 20px;background:#fff;border:1.5px solid #b5d2e7;border-radius:16px;box-shadow:0 4px 12px rgba(0,46,74,.05)}
+      .billing-details-row{padding:10px 0;display:grid;grid-template-columns:180px minmax(0,1fr);gap:12px;border-bottom:1px solid #e1edf6}
+      .billing-details-row:last-child{border-bottom:0}
+      .billing-details-row dt{color:#244661;font-size:.86rem;font-weight:700;text-transform:uppercase}
+      .billing-details-row dd{margin:0;color:#244661;font-size:.95rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
       .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
       .dialog-close{width:34px;height:34px;padding:0;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);border-radius:8px;font-size:1.35rem;line-height:1;cursor:pointer}
       .dialog-close:hover{background:rgba(255,255,255,.15)}
-      body.role-app .payment-history-table-wrap > .billing-payments-table{min-width:1280px;table-layout:fixed}
-      .billing-payments-table th:last-child{position:sticky;right:0;z-index:4;width:200px;min-width:200px;background:linear-gradient(180deg,#e4f1fb,#cfe5f5)}
-      .billing-payments-table tbody tr[data-payment-row] td:last-child{position:sticky;right:0;z-index:2;width:200px;min-width:200px;background:#fff;box-shadow:-8px 0 12px -10px rgba(0,46,74,.4)}
+      body.role-app .payment-history-table-wrap>.billing-payments-table{min-width:1000px;table-layout:fixed}
+      .billing-payments-table th:last-child{position:sticky;right:0;z-index:4;width:20%;min-width:0;background:linear-gradient(180deg,#e4f1fb,#cfe5f5)}
+      .billing-payments-table tbody tr[data-payment-row] td:last-child{position:sticky;right:0;z-index:2;width:20%;min-width:0;background:#fff;box-shadow:-8px 0 12px -10px rgba(0,46,74,.4)}
       .billing-payments-table tbody tr[data-payment-row]:nth-child(even) td:last-child,
       .billing-payments-table tbody tr[data-payment-row].alt td:last-child{background:#f0f6fd}
       .billing-payments-table tbody tr[data-payment-row]:hover td:last-child{background:#e6f1fb}
-      @media(max-width:600px){.records-table{min-width:760px}}
+      @media(max-width:600px){.billing-workspace-body{padding:10px}.billing-tabs{width:100%;max-width:100%}.billing-tabs .record-tab{flex:1 0 auto;padding:8px 11px;font-size:.74rem}.billing-tab-panel>.panel-body{padding:12px}.billing-tab-panel>.panel-header{padding:14px}.billing-tab-panel>.table-wrap.billing-table-viewport{width:100%;height:320px;min-height:320px;max-height:320px;margin:0}.billing-details-header{min-height:72px;padding:10px 13px}.billing-details-icon{width:34px;height:34px}.billing-details-divider{height:34px}.billing-details-header h2{font-size:1.1rem}.billing-details-header p{font-size:.82rem}.billing-details-body{padding:12px}.billing-details-list{padding:8px 14px}.billing-details-row{grid-template-columns:120px minmax(0,1fr);gap:8px;padding:9px 0}.records-table{min-width:760px}body.role-app .payment-history-table-wrap>.billing-payments-table{min-width:920px}}
     </style>
     <script>
       (function () {
+        var billingTabs = Array.prototype.slice.call(document.querySelectorAll('[data-billing-tab]'));
+        var billingPanels = Array.prototype.slice.call(document.querySelectorAll('[data-billing-panel]'));
+        function activateBillingTab(name) {
+          var selectedPanel = document.querySelector('[data-billing-panel="' + name + '"]');
+          if (!selectedPanel) return;
+          billingTabs.forEach(function (tab) {
+            var selected = tab.dataset.billingTab === name;
+            tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+            tab.tabIndex = selected ? 0 : -1;
+          });
+          billingPanels.forEach(function (panel) {
+            panel.hidden = panel === selectedPanel ? false : true;
+          });
+        }
+        billingTabs.forEach(function (tab, index) {
+          tab.addEventListener('click', function () {
+            activateBillingTab(tab.dataset.billingTab);
+            window.history.replaceState(null, '', '#' + tab.getAttribute('aria-controls'));
+          });
+          tab.addEventListener('keydown', function (event) {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            var offset = event.key === 'ArrowRight' ? 1 : -1;
+            var nextTab = billingTabs[(index + offset + billingTabs.length) % billingTabs.length];
+            nextTab.focus();
+            nextTab.click();
+          });
+        });
+        var addInvoiceLink = document.querySelector('[data-billing-open-unbilled]');
+        if (addInvoiceLink) {
+          addInvoiceLink.addEventListener('click', function (event) {
+            event.preventDefault();
+            activateBillingTab('unbilled');
+            window.history.replaceState(null, '', '#unbilled-visits');
+          });
+        }
+        var initialBillingTab = {
+          '#unbilled-visits': 'unbilled',
+          '#invoice-payments': 'invoices',
+          '#payment-history': 'history'
+        }[window.location.hash];
+        if (initialBillingTab) activateBillingTab(initialBillingTab);
+
+        var billingDetailsDialog = document.getElementById('billing-details-dialog');
+        var billingDetailsTitle = document.getElementById('billing-details-title');
+        var billingDetailsSubtitle = document.getElementById('billing-details-subtitle');
+        var billingDetailsList = document.getElementById('billing-details-list');
+        function openBillingDetails(row) {
+          var fields = Array.prototype.slice.call(row.querySelectorAll('td[data-label]'));
+          var firstValue = fields.length ? fields[0].textContent.trim().replace(/\s+/g, ' ') : '';
+          billingDetailsTitle.textContent = row.dataset.billingDetailTitle || 'Billing details';
+          billingDetailsSubtitle.textContent = firstValue;
+          billingDetailsList.replaceChildren();
+          fields.forEach(function (cell) {
+            if (cell.dataset.label === 'Action') return;
+            var detailRow = document.createElement('div');
+            detailRow.className = 'billing-details-row';
+            var label = document.createElement('dt');
+            label.textContent = cell.dataset.label;
+            var value = document.createElement('dd');
+            value.textContent = cell.textContent.trim().replace(/\s+/g, ' ');
+            detailRow.append(label, value);
+            billingDetailsList.appendChild(detailRow);
+          });
+          billingDetailsDialog.showModal();
+        }
+        document.querySelectorAll('.billing-detail-row').forEach(function (row) {
+          row.addEventListener('click', function (event) {
+            if (event.target.closest('button, a, input, select, textarea, form, label')) return;
+            openBillingDetails(row);
+          });
+          row.addEventListener('keydown', function (event) {
+            if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+            event.preventDefault();
+            openBillingDetails(row);
+          });
+        });
+        billingDetailsDialog.querySelector('[data-close-billing-details]').addEventListener('click', function () {
+          billingDetailsDialog.close();
+        });
+        billingDetailsDialog.addEventListener('click', function (event) {
+          if (event.target === billingDetailsDialog) billingDetailsDialog.close();
+        });
+
         var dialog = document.getElementById('payment-dialog');
         var form = document.getElementById('payment-form');
         function closeDialog() {

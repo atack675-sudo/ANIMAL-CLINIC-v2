@@ -37,11 +37,13 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
         echo '<div class="notice success" role="status">' . e($success) . '</div>';
     }
     ?>
-    <nav class="record-tabs" aria-label="Client and pet records">
-      <a class="record-tab" href="owners.php" aria-current="page">Pet owners</a>
-      <a class="record-tab" href="pets.php">Pets</a>
-    </nav>
-    <section class="panel owners-panel">
+    <section class="panel clients-pets-workspace">
+      <div class="panel-body clients-pets-workspace-body">
+        <nav class="record-tabs clients-pets-tabs" aria-label="Client and pet records">
+          <a class="record-tab" href="owners.php" aria-current="page">Pet owners</a>
+          <a class="record-tab" href="pets.php">Pets</a>
+        </nav>
+        <section class="panel owners-panel">
       <div class="panel-header">
         <h2>Pet owners</h2>
         <span class="data-count"><?= count($rows) ?> records</span>
@@ -99,6 +101,8 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
           </table>
         </div>
       </div>
+        </section>
+      </div>
     </section>
     <dialog id="owner-dialog" aria-labelledby="owner-title">
       <div class="dialog-head">
@@ -122,6 +126,11 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
       </form>
     </dialog>
     <style>
+      .clients-pets-workspace-body{padding:14px}
+      .clients-pets-workspace-body>.panel{margin:0;box-shadow:none}
+      .clients-pets-tabs{width:max-content;max-width:100%;margin:0 0 14px;padding:0;display:flex;gap:10px;overflow-x:auto;background:transparent;border:0;border-radius:0}
+      .clients-pets-tabs .record-tab{min-height:48px;padding:12px 22px;color:#164e70;background:#e6f0f7;border-radius:999px;font-size:.95rem}
+      .clients-pets-tabs .record-tab[aria-current=page]{color:#164e70;background:#bdd5e7;box-shadow:none}
       .owners-panel-body{min-height:0;display:flex;flex-direction:column}
       .owners-toolbar{flex:none;margin:0 0 14px;display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:12px}
       .owners-search-row{min-width:0;width:auto;flex:1 1 320px;display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px}
@@ -130,7 +139,8 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
       .owners-toolbar>.button{flex:none;min-height:41px}
       .owners-table-wrap{flex:none;min-height:0;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#91abc0 #edf3f8}
       .owners-table{width:100%;min-width:850px;table-layout:fixed}
-      .owners-table th{position:sticky;top:0;z-index:1}
+      .owners-table thead th{position:sticky;top:0;z-index:1;padding:16px 18px;font-size:.82rem}
+      .owners-table tbody td{padding:20px 18px;font-size:.95rem;line-height:1.45}
       .owners-table th:nth-child(1){width:20%}.owners-table th:nth-child(2){width:20%}
       .owners-table th:nth-child(3){width:13%}.owners-table th:nth-child(4){width:19%}
       .owners-table th:nth-child(5){width:8%}.owners-table th:nth-child(6){width:20%}
@@ -146,7 +156,7 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
       .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
       .dialog-close{width:34px;height:34px;padding:0;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);border-radius:8px;font-size:1.35rem;line-height:1;cursor:pointer}
       .dialog-close:hover{background:rgba(255,255,255,.15)}
-      @media(max-width:600px){.owners-panel-body{height:auto;padding:12px}.owners-search-row .field{flex-basis:100%}.owners-search-count{min-height:0}.owners-toolbar>.button{align-self:flex-end}.owners-table{min-width:800px}}
+      @media(max-width:600px){.clients-pets-workspace-body{padding:10px}.owners-panel-body{height:auto;padding:12px}.owners-search-row .field{flex-basis:100%}.owners-search-count{min-height:0}.owners-toolbar>.button{align-self:flex-end}.owners-table{min-width:800px}.owners-table thead th{padding:13px 14px}.owners-table tbody td{padding:16px 14px}}
     </style>
     <script>
       var ownerDialog = document.getElementById('owner-dialog');
