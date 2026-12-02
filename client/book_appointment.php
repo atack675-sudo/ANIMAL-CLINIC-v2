@@ -51,14 +51,14 @@ function booking_service_ids($values): array
     return array_values($serviceIds);
 }
 
-function booking_services(PDO $pdo, array $serviceIds): array
+function booking_services(PDO $pdo, array $serviceIds, ?string $rescheduleServiceType = null): array
 {
     if (!$serviceIds) {
         throw new DomainException('Choose at least one service.');
     }
 
     $in = implode(',', array_fill(0, count($serviceIds), '?'));
-    $statement = $pdo->prepare("SELECT service_id, service_name, base_price, duration_minutes, description FROM Services WHERE service_id IN ($in) AND is_active = 1");
+    $statement = $pdo->prepare("SELECT service_id, service_name, service_category, base_price, duration_minutes, description FROM Services WHERE service_id IN ($in) AND is_active = 1");
     $statement->execute($serviceIds);
     $found = [];
     foreach ($statement->fetchAll() as $service) {
@@ -72,7 +72,7 @@ function booking_services(PDO $pdo, array $serviceIds): array
     foreach ($serviceIds as $serviceId) {
         $services[] = $found[$serviceId];
     }
-    booking_service_type($services);
+    booking_service_type($services, $rescheduleServiceType);
     return $services;
 }
 
@@ -155,12 +155,19 @@ function booking_cross_category_pet_appointments(PDO $pdo, ?int $petId, string $
     return $appointmentsByDate;
 }
 
-  function booking_service_type(array $services): string
+  function booking_service_type(array $services, ?string $rescheduleServiceType = null): string
   {
+    if ($rescheduleServiceType !== null && !in_array($rescheduleServiceType, ['grooming', 'veterinary'], true)) {
+      throw new DomainException('Choose a valid appointment service type.');
+    }
+
     $hasGrooming = false;
     $hasVeterinary = false;
     foreach ($services as $service) {
-      if (in_array((string) $service['service_name'], BOOKING_GROOMING_SERVICES, true)) {
+      $isGrooming = $rescheduleServiceType === null
+        ? in_array((string) $service['service_name'], BOOKING_GROOMING_SERVICES, true)
+        : (string) $service['service_category'] === 'Grooming & Hygiene';
+      if ($isGrooming) {
         $hasGrooming = true;
       } else {
         $hasVeterinary = true;
@@ -169,7 +176,11 @@ function booking_cross_category_pet_appointments(PDO $pdo, ?int $petId, string $
     if ($hasGrooming && $hasVeterinary) {
       throw new DomainException('Book veterinary and grooming services separately. Choose services from one group at a time.');
     }
-    return $hasGrooming ? 'grooming' : 'veterinary';
+    $serviceType = $hasGrooming ? 'grooming' : 'veterinary';
+    if ($rescheduleServiceType !== null && $serviceType !== $rescheduleServiceType) {
+      throw new DomainException('Choose services that match the appointment type.');
+    }
+    return $serviceType;
   }
 
   function booking_grooming_availability(PDO $pdo, array $services, int $duration, string $from, string $to, ?int $ownerId, ?int $petId): array
@@ -374,10 +385,18 @@ function booking_cross_category_pet_appointments(PDO $pdo, ?int $petId, string $
     ];
   }
 
-  function booking_availability(PDO $pdo, array $serviceIds, string $from, string $to, ?int $ownerId = null, ?int $petId = null): array
+  function booking_availability(
+    PDO $pdo,
+    array $serviceIds,
+    string $from,
+    string $to,
+    ?int $ownerId = null,
+    ?int $petId = null,
+    ?string $rescheduleServiceType = null
+  ): array
 {
-    $services = booking_services($pdo, $serviceIds);
-    $serviceType = booking_service_type($services);
+    $services = booking_services($pdo, $serviceIds, $rescheduleServiceType);
+    $serviceType = booking_service_type($services, $rescheduleServiceType);
     $duration = array_sum(array_map(static function (array $service): int {
         return (int) $service['duration_minutes'];
     }, $services));
@@ -627,11 +646,25 @@ function booking_cross_category_pet_appointments(PDO $pdo, ?int $petId, string $
     ];
 }
 
-function booking_availability_window(PDO $pdo, array $serviceIds, ?int $ownerId = null, ?int $petId = null): array
+function booking_availability_window(
+    PDO $pdo,
+    array $serviceIds,
+    ?int $ownerId = null,
+    ?int $petId = null,
+    ?string $rescheduleServiceType = null
+): array
 {
     $today = date('Y-m-d');
     $maximumDate = booking_last_bookable_date();
-    $availability = booking_availability($pdo, $serviceIds, $today, $maximumDate, $ownerId, $petId);
+    $availability = booking_availability(
+        $pdo,
+        $serviceIds,
+        $today,
+        $maximumDate,
+        $ownerId,
+        $petId,
+        $rescheduleServiceType
+    );
     $currentMonth = new DateTimeImmutable(date('Y-m-01'));
     $initialEndMonth = $currentMonth->modify('+1 month');
     $firstAvailableMonth = null;
@@ -685,6 +718,13 @@ if ($jsonRoute) {
         if (!$serviceIds) {
             throw new DomainException('Choose one or more valid services.');
         }
+        $rescheduleServiceType = null;
+        if (isset($_GET['reschedule_service_type'])) {
+            $rescheduleServiceType = (string) $_GET['reschedule_service_type'];
+            if (!in_array($rescheduleServiceType, ['grooming', 'veterinary'], true)) {
+                throw new DomainException('Choose a valid appointment service type.');
+            }
+        }
         $petIdInput = filter_var($_GET['pet_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($petIdInput === false) {
           throw new DomainException('Choose a pet before checking appointment availability.');
@@ -701,7 +741,13 @@ if ($jsonRoute) {
             if (!booking_valid_date($month, 'Y-m')) {
                 throw new DomainException('Choose a valid calendar month.');
             }
-            $window = booking_availability_window($pdo, $serviceIds, (int) $c['ownerId'], $petId);
+            $window = booking_availability_window(
+                $pdo,
+                $serviceIds,
+                (int) $c['ownerId'],
+                $petId,
+                $rescheduleServiceType
+            );
             $availability = $window['availability'];
             $calendarDays = [];
             foreach ($availability['days'] as $date => $day) {
@@ -731,7 +777,13 @@ if ($jsonRoute) {
         if (!booking_valid_date($date, 'Y-m-d')) {
             throw new DomainException('Choose a valid appointment date.');
         }
-        $window = booking_availability_window($pdo, $serviceIds, (int) $c['ownerId'], $petId);
+        $window = booking_availability_window(
+            $pdo,
+            $serviceIds,
+            (int) $c['ownerId'],
+            $petId,
+            $rescheduleServiceType
+        );
         $availability = $window['availability'];
         $day = $availability['days'][$date] ?? null;
         if (isset($_GET['preview'])) {

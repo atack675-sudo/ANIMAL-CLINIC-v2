@@ -174,7 +174,7 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             $clientNoShowMessage = 'Your appointment was cancelled.';
         } else {
             $serviceStatement = $pdo->prepare(
-                'SELECT aps.service_id, aps.charged_price, s.service_name, s.duration_minutes, s.is_active
+                'SELECT aps.service_id, aps.charged_price, s.service_category, s.duration_minutes, s.is_active
                  FROM AppointmentServices aps
                  JOIN Services s ON s.service_id = aps.service_id
                  WHERE aps.appointment_id = ?
@@ -188,7 +188,7 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                 if ((int) $service['is_active'] !== 1) {
                     throw new InvalidArgumentException('One of this appointment’s services is no longer available. Please contact the clinic.');
                 }
-                if (in_array((string) $service['service_name'], BOOKING_GROOMING_SERVICES, true)) {
+                if ((string) $service['service_category'] === 'Grooming & Hygiene') {
                     $groomingServices[] = $service;
                 } else {
                     $veterinaryServices[] = $service;
@@ -493,7 +493,6 @@ $pastGrooming = $c['dbError'] ? [] : client_past($pdo, $c['ownerId'], 50, 'groom
 $noShowAppointments = [];
 if (!$c['dbError']) {
     try {
-        $groomingNamePlaceholders = implode(',', array_fill(0, count(BOOKING_GROOMING_SERVICES), '?'));
         $noShowStatement = $pdo->prepare(
             "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.vet_id,
                     p.pet_id, p.pet_name, v.full_name AS vet_name,
@@ -505,12 +504,12 @@ if (!$c['dbError']) {
                      FROM AppointmentServices aps
                      JOIN Services s ON s.service_id = aps.service_id
                      WHERE aps.appointment_id = a.appointment_id
-                       AND s.service_name NOT IN ($groomingNamePlaceholders)) AS veterinary_service_ids,
+                       AND COALESCE(s.service_category, '') <> 'Grooming & Hygiene') AS veterinary_service_ids,
                     (SELECT GROUP_CONCAT(aps.service_id ORDER BY aps.service_id SEPARATOR ',')
                      FROM AppointmentServices aps
                      JOIN Services s ON s.service_id = aps.service_id
                      WHERE aps.appointment_id = a.appointment_id
-                       AND s.service_name IN ($groomingNamePlaceholders)) AS grooming_service_ids
+                       AND s.service_category = 'Grooming & Hygiene') AS grooming_service_ids
              FROM Appointments a
              JOIN Pets p ON p.pet_id = a.pet_id
              LEFT JOIN Veterinarians v ON v.vet_id = a.vet_id
@@ -522,11 +521,7 @@ if (!$c['dbError']) {
                )
              ORDER BY a.appointment_date DESC"
         );
-        $noShowStatement->execute(array_merge(
-            BOOKING_GROOMING_SERVICES,
-            BOOKING_GROOMING_SERVICES,
-            [(int) $c['ownerId']]
-        ));
+        $noShowStatement->execute([(int) $c['ownerId']]);
         $noShowAppointments = $noShowStatement->fetchAll();
     } catch (Throwable $exception) {
         error_log('Client No Show appointments query failed: ' . $exception->getMessage());
@@ -1053,7 +1048,8 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                   availability: 1,
                   month: noShowMonthKey(),
                   pet_id: appointment.petId,
-                  service_ids: appointment.serviceIds[group.type]
+                  service_ids: appointment.serviceIds[group.type],
+                  reschedule_service_type: group.type
                 });
                 if (request !== group.availabilityRequest || appointment !== activeNoShowAppointment) return;
                 if (data.service_type !== group.type) {
@@ -1111,7 +1107,8 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                   slots: 1,
                   date: date,
                   pet_id: appointment.petId,
-                  service_ids: appointment.serviceIds[group.type]
+                  service_ids: appointment.serviceIds[group.type],
+                  reschedule_service_type: group.type
                 });
                 if (request !== group.slotsRequest || appointment !== activeNoShowAppointment || date !== group.dateSelect.value) return;
                 if (data.service_type !== group.type) {
@@ -1158,7 +1155,8 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                   date: date,
                   time: time,
                   pet_id: appointment.petId,
-                  service_ids: appointment.serviceIds[group.type]
+                  service_ids: appointment.serviceIds[group.type],
+                  reschedule_service_type: group.type
                 });
                 if (request !== group.previewRequest || appointment !== activeNoShowAppointment
                     || date !== group.dateSelect.value || time !== group.timeSelect.value) return;

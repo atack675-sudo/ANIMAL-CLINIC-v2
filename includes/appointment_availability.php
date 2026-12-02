@@ -238,12 +238,11 @@ function appointment_assert_grooming_slot(
         throw new InvalidArgumentException('The assigned groomer is unavailable.');
     }
 
-    $groomingPlaceholders = implode(',', array_fill(0, count(BOOKING_GROOMING_SERVICES), '?'));
     $serviceStatement = $pdo->prepare(
         "SELECT COUNT(DISTINCT aps.service_id) AS service_count,
                 COUNT(DISTINCT CASE
                     WHEN s.is_active = 1
-                     AND s.service_name IN ($groomingPlaceholders)
+                     AND s.service_category = 'Grooming & Hygiene'
                      AND aps.groomer_id = ?
                     THEN aps.service_id END) AS assigned_count,
                 COUNT(DISTINCT aps.groomer_id) AS groomer_count,
@@ -253,7 +252,7 @@ function appointment_assert_grooming_slot(
          JOIN Services s ON s.service_id = aps.service_id
          WHERE aps.appointment_id = ?"
     );
-    $serviceStatement->execute(array_merge(BOOKING_GROOMING_SERVICES, [$groomerId, $appointmentId]));
+    $serviceStatement->execute([$groomerId, $appointmentId]);
     $services = $serviceStatement->fetch();
     if (!$services || (int) $services['service_count'] < 1
         || (int) $services['service_count'] !== (int) $services['assigned_count']
