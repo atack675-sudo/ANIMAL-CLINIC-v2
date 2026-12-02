@@ -1,16 +1,12 @@
 <?php
 // client/book_appointment.php - database-backed pet, service and schedule selection.
 require_once __DIR__ . '/client_layout.php';
+require_once __DIR__ . '/../includes/appointment_services.php';
 
 const BOOKING_PAYMENT_TIMINGS = ['At clinic'];
 const BOOKING_PAYMENT_METHODS = ['Cash', 'Card', 'GCash', 'Maya', 'MariBank', 'Bank Transfer', 'Other / ask clinic'];
 const BOOKING_CAPACITY_STATUSES = ['Scheduled', 'Waiting', 'Check-in', 'In Consultation', 'Complete'];
 const BOOKING_AFTERNOON_START_HOUR = 12;
-const BOOKING_GROOMING_SERVICES = [
-  'Ear Cleaning & Flea Check',
-  'Full Grooming (Bath, Haircut, Nail Trim, Ear Cleaning)',
-  'Nail Trimming',
-];
 
 function booking_json(array $payload, int $status = 200): void
 {

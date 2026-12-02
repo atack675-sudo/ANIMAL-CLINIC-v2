@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/../../includes/role_layout.php';
 require_once __DIR__ . '/../../includes/appointment_availability.php';
+require_once __DIR__ . '/../../includes/no_show_automation.php';
+require_once __DIR__ . '/../../includes/appointment_services.php';
 require_role(['staff']);
 
 $pdo = db();
@@ -8,6 +10,32 @@ $userId = (int) $_SESSION['user_id'];
 $error = '';
 $success = (string) ($_SESSION['staff_no_show_flash'] ?? '');
 unset($_SESSION['staff_no_show_flash']);
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    try {
+        $sweep = staff_process_overdue_no_shows($pdo);
+        if ($sweep['marked'] > 0) {
+            $success = trim($success . ' Automatically marked ' . $sweep['marked']
+                . ' overdue appointment' . ($sweep['marked'] === 1 ? '' : 's') . ' as No Show.');
+        }
+        if ($sweep['transition_failures'] > 0) {
+            $error = $sweep['transition_failures'] . ' overdue appointment status'
+                . ($sweep['transition_failures'] === 1 ? ' could' : 's could')
+                . ' not be updated. Check the PHP error log.';
+        }
+        if ($sweep['notification_failures'] > 0) {
+            $error = trim($error . ' ' . $sweep['notification_failures']
+                . ' No Show owner notification' . ($sweep['notification_failures'] === 1 ? ' could' : 's could')
+                . ' not be sent; the status is still No Show. Verify the owner has an active client account and review the PHP error log.');
+        }
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('Automatic No Show scan failed: ' . $exception->getMessage());
+        $error = 'Overdue appointments could not be checked. Please try again.';
+    }
+}
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $appointmentId = filter_var(posted_string('appointment_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -85,6 +113,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             $success = 'No Show appointment cancelled.';
         } else {
+            $groomingNamePlaceholders = implode(',', array_fill(0, count(BOOKING_GROOMING_SERVICES), '?'));
+            $groomingCheck = $pdo->prepare(
+                "SELECT COUNT(*)
+                 FROM AppointmentServices aps
+                 JOIN Services s ON s.service_id = aps.service_id
+                 WHERE aps.appointment_id = ?
+                   AND (s.service_category = 'Grooming & Hygiene'
+                        OR s.service_name IN ($groomingNamePlaceholders))"
+            );
+            $groomingCheck->execute(array_merge([(int) $appointmentId], BOOKING_GROOMING_SERVICES));
+            if ((int) $groomingCheck->fetchColumn() > 0) {
+                throw new InvalidArgumentException('This appointment includes grooming services. The owner can request separate available times from their Appointments page.');
+            }
+
             $dateTimeValue = posted_string('appointment_datetime');
             $visitAt = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $dateTimeValue);
             $dateErrors = DateTimeImmutable::getLastErrors();
@@ -202,15 +244,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $appointments = [];
 $veterinarians = [];
 try {
+    $groomingNamePlaceholders = implode(',', array_fill(0, count(BOOKING_GROOMING_SERVICES), '?'));
     $appointmentsStatement = $pdo->prepare(
         "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.vet_id,
                 p.pet_name, o.full_name AS owner_name, o.phone AS owner_phone, o.email AS owner_email,
                 v.full_name AS vet_name,
+                (SELECT GROUP_CONCAT(DISTINCT g.full_name ORDER BY g.full_name SEPARATOR ', ')
+                 FROM AppointmentServices aps
+                 JOIN Groomers g ON g.groomer_id = aps.groomer_id
+                 WHERE aps.appointment_id = a.appointment_id) AS groomer_name,
+                EXISTS (
+                    SELECT 1
+                    FROM AppointmentServices aps
+                    JOIN Services s ON s.service_id = aps.service_id
+                    WHERE aps.appointment_id = a.appointment_id
+                      AND (s.service_category = 'Grooming & Hygiene'
+                           OR s.service_name IN ($groomingNamePlaceholders))
+                ) AS has_grooming_service,
                 (SELECT h.reason
                  FROM AppointmentStatusHistory h
                  WHERE h.appointment_id = a.appointment_id AND h.new_status = 'No Show'
                  ORDER BY h.history_id DESC LIMIT 1) AS no_show_reason,
-                (SELECT u.full_name
+                (SELECT CASE
+                            WHEN h.changed_by_user_id IS NULL
+                                 AND h.reason LIKE 'Automatically marked No Show%' THEN 'Automatic'
+                            ELSE u.full_name
+                        END
                  FROM AppointmentStatusHistory h
                  LEFT JOIN Users u ON u.user_id = h.changed_by_user_id
                  WHERE h.appointment_id = a.appointment_id AND h.new_status = 'No Show'
@@ -222,7 +281,7 @@ try {
          WHERE a.status = 'No Show' AND a.archived_at IS NULL AND p.archived_at IS NULL
          ORDER BY a.appointment_date DESC, a.appointment_id DESC"
     );
-    $appointmentsStatement->execute();
+    $appointmentsStatement->execute(BOOKING_GROOMING_SERVICES);
     $appointments = $appointmentsStatement->fetchAll();
 
     $vetsStatement = $pdo->prepare(
@@ -252,6 +311,7 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
       .no-show-table{min-width:1120px}
       .no-show-actions{display:flex;flex-wrap:wrap;gap:7px}
       .no-show-actions form{margin:0}
+      .no-show-actions small{max-width:180px;white-space:normal}
       .no-show-reason{max-width:250px;white-space:normal!important;overflow-wrap:anywhere}
       body.role-app.staff .no-show-dialog{width:min(540px,calc(100vw - 32px));max-width:none;max-height:90dvh;padding:0;overflow:auto;border:1px solid #9fc5e1;border-radius:17px;box-shadow:0 20px 50px rgba(0,46,74,.25)}
       body.role-app.staff .no-show-dialog::backdrop{background:rgba(0,30,55,.55)}
@@ -266,10 +326,10 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
     <?php if ($success !== ''): ?><div class="notice success" role="status"><?= e($success) ?></div><?php endif; ?>
     <section class="panel no-show-panel" aria-labelledby="no-show-heading">
       <div class="panel-header"><h2 id="no-show-heading">No-Shows / Needs Reschedule</h2><span class="data-count"><?= count($appointments) ?> appointment<?= count($appointments) === 1 ? '' : 's' ?></span></div>
-      <p class="no-show-intro">Review the original appointment, recorded reason, and staff member who marked it. Rescheduling keeps the same appointment record.</p>
+      <p class="no-show-intro">Overdue scheduled appointments are automatically marked No Show after the 15-minute grace period. Owners can request an available time for each service group or cancel.</p>
       <div class="table-wrap no-show-table-wrap">
         <table class="records-table no-show-table">
-          <thead><tr><th>Pet</th><th>Owner</th><th>Owner contact</th><th>Veterinarian</th><th>Original date &amp; time</th><th>No-show reason</th><th>Marked by</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Pet</th><th>Owner</th><th>Owner contact</th><th>Assigned provider</th><th>Original date &amp; time</th><th>No-show reason</th><th>Marked by</th><th>Actions</th></tr></thead>
           <tbody>
             <?php if (!$appointments): ?>
               <tr><td colspan="8"><div class="empty-state-box"><strong>No No-Show appointments</strong><small>Appointments marked as No Show will appear here for follow-up.</small></div></td></tr>
@@ -282,17 +342,13 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
                     <small><?= e($appointment['owner_phone'] ?: 'No phone listed') ?></small>
                     <small><?= e($appointment['owner_email'] ?: 'No email listed') ?></small>
                   </td>
-                  <td><?= e($appointment['vet_name'] ?: 'Not assigned') ?></td>
+                  <td><?= e($appointment['vet_name'] ?: ($appointment['groomer_name'] ?: 'Not assigned')) ?></td>
                   <td><?= e(date('M j, Y g:i A', strtotime((string) $appointment['appointment_date']))) ?></td>
                   <td class="no-show-reason"><?= e($appointment['no_show_reason'] ?: 'No reason recorded') ?></td>
                   <td><?= e($appointment['marked_by'] ?: 'Unknown') ?></td>
                   <td>
                     <div class="no-show-actions">
-                      <button class="button small" type="button"
-                        data-open-reschedule
-                        data-appointment-id="<?= (int) $appointment['appointment_id'] ?>"
-                        data-vet-id="<?= (int) $appointment['vet_id'] ?>"
-                        data-pet-name="<?= e($appointment['pet_name']) ?>">Reschedule</button>
+                      <small>Owner can request to reschedule from their Appointments page.</small>
                       <button class="button secondary small" type="button"
                         data-open-cancel
                         data-appointment-id="<?= (int) $appointment['appointment_id'] ?>"

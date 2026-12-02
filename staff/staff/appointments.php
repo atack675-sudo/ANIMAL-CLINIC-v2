@@ -1,11 +1,31 @@
 <?php
 require_once __DIR__ . '/../../includes/role_layout.php';
+require_once __DIR__ . '/../../includes/no_show_automation.php';
 if (is_file(__DIR__ . '/../../includes/pet_photos.php')) {
     require_once __DIR__ . '/../../includes/pet_photos.php';   // pet_photo_url() for the small pet avatars
 }
 require_role(['staff']);
 $pdo = db();
 $error = $success = '';
+$isCalendarRequest = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($_GET['calendar'] ?? '') === '1';
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && !$isCalendarRequest) {
+    try {
+        $sweep = staff_process_overdue_no_shows($pdo);
+        if ($sweep['transition_failures'] > 0) {
+            $error = $sweep['transition_failures'] . ' overdue appointment status'
+                . ($sweep['transition_failures'] === 1 ? ' could' : 's could')
+                . ' not be updated. Check the PHP error log.';
+        }
+        if ($sweep['notification_failures'] > 0) {
+            $error = trim($error . ' ' . $sweep['notification_failures']
+                . ' No Show owner notification' . ($sweep['notification_failures'] === 1 ? ' could' : 's could')
+                . ' not be sent; the status is still No Show. Verify the owner has an active client account and review the PHP error log.');
+        }
+    } catch (Throwable $exception) {
+        error_log('Staff appointment No Show sweep failed: ' . $exception->getMessage());
+        $error = 'Overdue appointments could not be checked. Please review the PHP error log.';
+    }
+}
 $isDashboardAjax = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
     && (
         (string) ($_GET['dashboard_action'] ?? '') === '1'
@@ -416,7 +436,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($_GET['calendar'] ?? '')
         $timestamp = strtotime((string) $row['appointment_date']);
         $payment = '';
         if (!empty($row['payment_timing_preference'])) {
-            $payment = ($row['payment_timing_preference'] === 'Advance request' ? 'Advance requested' : 'Pay at clinic')
+            $payment = 'Pay at clinic'
                 . (!empty($row['preferred_payment_method']) ? ' · ' . $row['preferred_payment_method'] : '');
         }
         $appointments[] = [
@@ -989,7 +1009,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   <td data-label="Services"><div class="ap-chips"><?php if ($serviceList): foreach ($serviceList as $svc): ?><span class="ap-chip"><?= e($svc) ?></span><?php endforeach; else: ?><span class="ap-muted">—</span><?php endif; ?></div></td>
                   <td data-label="Payment">
                     <?php if (!empty($r['payment_timing_preference'])): ?>
-                      <div class="ap-pay"><b><?= e($r['payment_timing_preference'] === 'Advance request' ? 'Advance requested' : 'Pay at clinic') ?></b><em><?= e($r['preferred_payment_method'] ?? '') ?></em></div>
+                      <div class="ap-pay"><b>Pay at clinic</b><em><?= e($r['preferred_payment_method'] ?? '') ?></em></div>
                     <?php else: ?><span class="ap-muted">—</span><?php endif; ?>
                   </td>
                   <td data-label="<?= $appointmentGroup['is_grooming'] ? 'Groomer' : 'Veterinarian' ?>">
