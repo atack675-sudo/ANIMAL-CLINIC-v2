@@ -81,7 +81,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
                 $pdo->beginTransaction();
                 $appointmentStatement = $pdo->prepare(
-                    'SELECT a.appointment_id, a.pet_id, a.status, p.owner_id, p.pet_name
+                    'SELECT a.appointment_id, a.pet_id, a.appointment_date, a.status, p.owner_id, p.pet_name
                      FROM Appointments a
                      JOIN Pets p ON p.pet_id = a.pet_id
                      WHERE a.appointment_id = ? AND a.vet_id = ?
@@ -92,8 +92,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if (!$appointment) {
                     throw new InvalidArgumentException('This appointment is not assigned to you.');
                 }
-                if ($appointment['status'] === 'Complete') {
-                    throw new InvalidArgumentException('Completed consultations cannot be edited.');
+                if ($appointment['status'] !== 'In Consultation') {
+                    throw new InvalidArgumentException('Staff must start the consultation before you can record medical findings.');
+                }
+                if (new DateTimeImmutable((string) $appointment['appointment_date']) > new DateTimeImmutable('now')) {
+                    throw new InvalidArgumentException('Medical findings can only be recorded at or after the appointment time.');
                 }
 
                 $values = [
@@ -181,7 +184,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
                 $pdo->beginTransaction();
                 $appointmentStatement = $pdo->prepare(
-                    'SELECT a.appointment_id, a.pet_id, a.status, p.owner_id
+                    'SELECT a.appointment_id, a.pet_id, a.appointment_date, a.status, p.owner_id
                      FROM Appointments a
                      JOIN Pets p ON p.pet_id = a.pet_id
                      WHERE a.appointment_id = ? AND a.vet_id = ?
@@ -194,6 +197,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 if ($appointment['status'] !== 'In Consultation') {
                     throw new InvalidArgumentException('Only an appointment in consultation can be completed.');
+                }
+                if (new DateTimeImmutable((string) $appointment['appointment_date']) > new DateTimeImmutable('now')) {
+                    throw new InvalidArgumentException('Consultation can only be completed at or after the appointment time.');
                 }
                 $recordStatement = $pdo->prepare(
                     'SELECT 1 FROM MedicalRecords WHERE appointment_id = ?'
@@ -294,7 +300,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $linkedAppointment = null;
                 if ((int) $appointmentId > 0) {
                     $appointmentStatement = $pdo->prepare(
-                        "SELECT a.appointment_id, a.status,
+                        "SELECT a.appointment_id, a.appointment_date, a.status,
                                 (EXISTS (
                                     SELECT 1
                                     FROM AppointmentServices vaccine_aps
@@ -321,6 +327,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $linkedAppointment = $appointmentStatement->fetch();
                     if (!$linkedAppointment) {
                         throw new InvalidArgumentException('Choose an appointment assigned to you for this pet.');
+                    }
+                    if ($linkedAppointment['status'] !== 'In Consultation') {
+                        throw new InvalidArgumentException('Staff must start the consultation before you can record an appointment-linked vaccination.');
+                    }
+                    if (new DateTimeImmutable((string) $linkedAppointment['appointment_date']) > new DateTimeImmutable('now')) {
+                        throw new InvalidArgumentException('Vaccination can only be recorded at or after the appointment time.');
                     }
                 } else {
                     $assignmentStatement = $pdo->prepare(
@@ -521,7 +533,7 @@ role_render(
                     m.follow_up_date, m.is_finalized
              FROM Appointments a
              LEFT JOIN MedicalRecords m ON m.appointment_id = a.appointment_id
-             WHERE a.vet_id = ? AND a.status IN ('Check-in', 'In Consultation', 'Complete')
+             WHERE a.vet_id = ? AND a.status IN ('In Consultation', 'Complete')
                AND (
                    a.status = 'Complete'
                    OR NOT (
@@ -795,7 +807,8 @@ role_render(
                                   <div><dt>Recommendations</dt><dd><?= e($visit['recommendations'] ?: 'Not recorded') ?></dd></div>
                                   <div><dt>Follow-up</dt><dd><?= e(vm_date($visit['follow_up_date'] ?? null)) ?></dd></div>
                                 </dl>
-                                <?php if ($visit['status'] !== 'Complete'): ?>
+                                <?php if ($visit['status'] === 'In Consultation'
+                                    && new DateTimeImmutable((string) $visit['appointment_date']) <= new DateTimeImmutable('now')): ?>
                                   <div class="vm-visit-actions actions">
                                     <button
                                       class="button small vm-record-btn"
@@ -924,9 +937,12 @@ role_render(
                 <select name="appointment_id" id="vm-vaccine-appointment">
                   <option value="0">No appointment</option>
                   <?php foreach ($appointments as $appointment): ?>
-                    <option value="<?= (int) $appointment['appointment_id'] ?>" data-pet-id="<?= (int) $appointment['pet_id'] ?>">
-                      <?= e($appointment['pet_name'] . ' · ' . vm_date($appointment['appointment_date'], 'M j, Y')) ?>
-                    </option>
+                    <?php if ($appointment['status'] === 'In Consultation'
+                        && new DateTimeImmutable((string) $appointment['appointment_date']) <= new DateTimeImmutable('now')): ?>
+                      <option value="<?= (int) $appointment['appointment_id'] ?>" data-pet-id="<?= (int) $appointment['pet_id'] ?>">
+                        <?= e($appointment['pet_name'] . ' · ' . vm_date($appointment['appointment_date'], 'M j, Y')) ?>
+                      </option>
+                    <?php endif; ?>
                   <?php endforeach; ?>
                 </select>
               </label>
@@ -951,7 +967,8 @@ role_render(
         foreach ($appointments as $appointment) {
             if ((int) $appointment['appointment_id'] === $vaccineAppointmentId
                 && (int) $appointment['vaccination_only'] === 1
-                && in_array($appointment['status'], ['Waiting', 'Check-in', 'In Consultation'], true)) {
+                && $appointment['status'] === 'In Consultation'
+                && new DateTimeImmutable((string) $appointment['appointment_date']) <= new DateTimeImmutable('now')) {
                 $requestedVaccinationAppointment = $appointment;
                 break;
             }
