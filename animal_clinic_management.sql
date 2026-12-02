@@ -448,6 +448,7 @@ CREATE TABLE `appointments` (
   `approved_at` datetime DEFAULT NULL,
   `pickup_ready_at` datetime DEFAULT NULL,
   `picked_up_at` datetime DEFAULT NULL,
+  `grooming_completed_at` datetime DEFAULT NULL,
   `walk_in` tinyint(1) NOT NULL DEFAULT 0,
   `is_reschedule_request` tinyint(1) NOT NULL DEFAULT 0,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),

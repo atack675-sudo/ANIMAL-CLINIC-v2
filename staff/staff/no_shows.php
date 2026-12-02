@@ -279,9 +279,10 @@ try {
          JOIN PetOwners o ON o.owner_id = p.owner_id
          LEFT JOIN Veterinarians v ON v.vet_id = a.vet_id
          WHERE a.status = 'No Show' AND a.archived_at IS NULL AND p.archived_at IS NULL
+           AND a.appointment_date <= ?
          ORDER BY a.appointment_date DESC, a.appointment_id DESC"
     );
-    $appointmentsStatement->execute(BOOKING_GROOMING_SERVICES);
+    $appointmentsStatement->execute(array_merge(BOOKING_GROOMING_SERVICES, [staff_no_show_grace_cutoff()]));
     $appointments = $appointmentsStatement->fetchAll();
 
     $vetsStatement = $pdo->prepare(

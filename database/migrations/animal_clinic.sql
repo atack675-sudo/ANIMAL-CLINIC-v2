@@ -369,6 +369,7 @@ CREATE TABLE Appointments (
     approved_at DATETIME NULL,
     pickup_ready_at DATETIME NULL,
     picked_up_at DATETIME NULL,
+    grooming_completed_at DATETIME NULL,
     walk_in TINYINT(1) NOT NULL DEFAULT 0,
     is_reschedule_request TINYINT(1) NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -35,6 +35,53 @@ $isDashboardAjax = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
 
 const STAFF_AP_STATUSES = ['Pending', 'Scheduled', 'Waiting', 'Check-in', 'In Consultation', 'Complete', 'Cancelled', 'Rejected', 'No Show'];
 
+function staff_next_grooming_consultation_id(PDO $pdo, string $now, bool $forUpdate = false): ?int
+{
+    $query = "
+        SELECT candidate.appointment_id
+        FROM Appointments candidate
+        WHERE candidate.status IN ('Check-in', 'Waiting')
+          AND candidate.appointment_date <= ?
+          AND candidate.grooming_completed_at IS NULL
+          AND candidate.pickup_ready_at IS NULL
+          AND candidate.picked_up_at IS NULL
+          AND candidate.archived_at IS NULL
+          AND EXISTS (
+              SELECT 1
+              FROM AppointmentServices candidate_assignment
+              JOIN Services candidate_service ON candidate_service.service_id = candidate_assignment.service_id
+              WHERE candidate_assignment.appointment_id = candidate.appointment_id
+                AND candidate_assignment.groomer_id IS NOT NULL
+                AND candidate_service.service_category = 'Grooming & Hygiene'
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM AppointmentServices candidate_assignment
+              JOIN Services candidate_service ON candidate_service.service_id = candidate_assignment.service_id
+              JOIN AppointmentServices busy_assignment
+                ON busy_assignment.groomer_id = candidate_assignment.groomer_id
+              JOIN Services busy_service ON busy_service.service_id = busy_assignment.service_id
+              JOIN Appointments busy ON busy.appointment_id = busy_assignment.appointment_id
+              WHERE candidate_assignment.appointment_id = candidate.appointment_id
+                AND candidate_assignment.groomer_id IS NOT NULL
+                AND candidate_service.service_category = 'Grooming & Hygiene'
+                AND busy_service.service_category = 'Grooming & Hygiene'
+                AND busy.status = 'In Consultation'
+                AND busy.pickup_ready_at IS NULL
+                AND busy.picked_up_at IS NULL
+          )
+        ORDER BY candidate.appointment_date, candidate.appointment_id
+        LIMIT 1";
+    if ($forUpdate) {
+        $query .= ' FOR UPDATE';
+    }
+
+    $statement = $pdo->prepare($query);
+    $statement->execute([$now]);
+    $appointmentId = $statement->fetchColumn();
+    return $appointmentId === false ? null : (int) $appointmentId;
+}
+
 function staff_ap_date($value): ?DateTimeImmutable
 {
     if (!is_string($value)) {
@@ -596,36 +643,60 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 role_notify_role($pdo, 'admin', 'appointment', 'Appointment cancelled', 'Appointment #' . $id . ' was cancelled.', 'admin/appointments.php', 'appointment_cancelled_admin_' . $id);
             } elseif ($action === 'start_consultation' && in_array($row['status'], ['Check-in', 'Waiting'], true)) {
-                $veterinaryService = $pdo->prepare(
+                $groomingService = $pdo->prepare(
                     "SELECT EXISTS(
                         SELECT 1
                         FROM AppointmentServices aps
                         JOIN Services s ON s.service_id = aps.service_id
                         WHERE aps.appointment_id = ?
-                          AND s.service_category <> 'Grooming & Hygiene'
+                          AND s.service_category = 'Grooming & Hygiene'
                     )"
                 );
-                $veterinaryService->execute([$id]);
-                if (!(int) $veterinaryService->fetchColumn()) {
-                    throw new InvalidArgumentException('Consultation can only be started for veterinary appointments.');
-                }
-                $vetId = (int) ($row['vet_id'] ?? 0);
-                if ($vetId > 0) {
-                    $vetLock = $pdo->prepare('SELECT vet_id FROM Veterinarians WHERE vet_id = ? FOR UPDATE');
-                    $vetLock->execute([$vetId]);
-                    if (!$vetLock->fetchColumn()) {
-                        throw new InvalidArgumentException('The assigned veterinarian is unavailable.');
+                $groomingService->execute([$id]);
+                $isGroomingAppointment = (bool) $groomingService->fetchColumn();
+                if ($isGroomingAppointment) {
+                    if ($row['appointment_date'] > date('Y-m-d H:i:s')
+                        || $row['grooming_completed_at'] !== null
+                        || $row['pickup_ready_at'] !== null
+                        || $row['picked_up_at'] !== null) {
+                        throw new InvalidArgumentException('This grooming appointment is not ready to start.');
                     }
-                    $activeConsultation = $pdo->prepare(
-                        "SELECT appointment_id
-                         FROM Appointments
-                         WHERE vet_id = ? AND appointment_id <> ? AND status = 'In Consultation'
-                           AND archived_at IS NULL
-                         LIMIT 1 FOR UPDATE"
+                    $groomerLocks = $pdo->prepare(
+                        "SELECT aps.groomer_id
+                         FROM AppointmentServices aps
+                         JOIN Services s ON s.service_id = aps.service_id
+                         JOIN Groomers g ON g.groomer_id = aps.groomer_id
+                         WHERE aps.appointment_id = ?
+                           AND aps.groomer_id IS NOT NULL
+                           AND s.service_category = 'Grooming & Hygiene'
+                         FOR UPDATE"
                     );
-                    $activeConsultation->execute([$vetId, $id]);
-                    if ($activeConsultation->fetchColumn()) {
-                        throw new InvalidArgumentException('Finish the current consultation before starting another one.');
+                    $groomerLocks->execute([$id]);
+                    if (!$groomerLocks->fetchAll()) {
+                        throw new InvalidArgumentException('Assign a groomer before starting this appointment.');
+                    }
+                    if (staff_next_grooming_consultation_id($pdo, date('Y-m-d H:i:s'), true) !== $id) {
+                        throw new InvalidArgumentException('Start the earliest available grooming appointment in the queue.');
+                    }
+                } else {
+                    $vetId = (int) ($row['vet_id'] ?? 0);
+                    if ($vetId > 0) {
+                        $vetLock = $pdo->prepare('SELECT vet_id FROM Veterinarians WHERE vet_id = ? FOR UPDATE');
+                        $vetLock->execute([$vetId]);
+                        if (!$vetLock->fetchColumn()) {
+                            throw new InvalidArgumentException('The assigned veterinarian is unavailable.');
+                        }
+                        $activeConsultation = $pdo->prepare(
+                            "SELECT appointment_id
+                             FROM Appointments
+                             WHERE vet_id = ? AND appointment_id <> ? AND status = 'In Consultation'
+                               AND archived_at IS NULL
+                             LIMIT 1 FOR UPDATE"
+                        );
+                        $activeConsultation->execute([$vetId, $id]);
+                        if ($activeConsultation->fetchColumn()) {
+                            throw new InvalidArgumentException('Finish the current consultation before starting another one.');
+                        }
                     }
                 }
                 $start = $pdo->prepare(
@@ -664,9 +735,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     'consult_started_admin_' . $id
                 );
             } elseif ($action === 'pickup_ready') {
-                if (!in_array($row['status'], ['Check-in', 'Waiting', 'In Consultation', 'Complete'], true)
-                    || $row['appointment_date'] > date('Y-m-d H:i:s')) {
-                    throw new InvalidArgumentException('Only a checked-in, in-clinic, or completed appointment can be marked ready for pickup.');
+                if (!in_array($row['status'], ['In Consultation', 'Complete'], true)
+                    || $row['grooming_completed_at'] === null) {
+                    throw new InvalidArgumentException('The grooming session must be completed before the pet can be marked ready for pickup.');
                 }
                 if ($row['pickup_ready_at'] !== null) {
                     throw new InvalidArgumentException('This pet is already marked ready for pickup.');
@@ -684,8 +755,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if (!(int) $pickupService->fetchColumn()) {
                     throw new InvalidArgumentException('Pickup-ready status is only available for grooming and hygiene services.');
                 }
-                $pdo->prepare('UPDATE Appointments SET pickup_ready_at = NOW() WHERE appointment_id = ? AND pickup_ready_at IS NULL')
-                    ->execute([$id]);
+                $pickupReadyUpdate = $pdo->prepare(
+                    'UPDATE Appointments SET pickup_ready_at = NOW()
+                     WHERE appointment_id = ? AND grooming_completed_at IS NOT NULL
+                       AND pickup_ready_at IS NULL AND picked_up_at IS NULL'
+                );
+                $pickupReadyUpdate->execute([$id]);
+                if ($pickupReadyUpdate->rowCount() !== 1) {
+                    throw new InvalidArgumentException('This grooming session is not ready for pickup yet.');
+                }
                 $success = $row['pet_name'] . ' is marked ready for pickup. The owner was notified.';
                 role_notify_owner(
                     $pdo,
@@ -793,7 +871,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     $total = $groomingTotal + $vetTotal;
     $direction = $sort === 'oldest' ? 'ASC' : 'DESC';
 
-    $appointmentSelect = "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.pickup_ready_at, a.picked_up_at, a.payment_timing_preference,
+    $appointmentSelect = "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.pickup_ready_at, a.picked_up_at, a.grooming_completed_at, a.payment_timing_preference,
                 a.preferred_payment_method, p.pet_id, p.pet_name, o.full_name AS owner_name, v.full_name AS vet_name,
                 IF(p.photo_data IS NULL, NULL, COALESCE(UNIX_TIMESTAMP(p.photo_updated_at), 1)) AS photo_ver,
                 EXISTS(
@@ -817,6 +895,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     $groomingStatement = $pdo->prepare(sprintf($appointmentSelect, $groomingWhere, $groomingOffset));
     $groomingStatement->execute($params);
     $groomingRows = $groomingStatement->fetchAll();
+    $nextGroomingConsultationId = staff_next_grooming_consultation_id($pdo, date('Y-m-d H:i:s'));
     $vetStatement = $pdo->prepare(sprintf($appointmentSelect, $vetWhere, $vetOffset));
     $vetStatement->execute($params);
     $vetRows = $vetStatement->fetchAll();
@@ -982,16 +1061,21 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   $canApprove = $r['status'] === 'Pending';
                   $canReject = $canApprove;
                   $canCancel = in_array($r['status'], ['Pending', 'Scheduled', 'Check-in'], true);
-                  $canStartConsultation = !$appointmentGroup['is_grooming']
-                      && in_array($r['status'], ['Check-in', 'Waiting'], true);
+                  $canStartConsultation = in_array($r['status'], ['Check-in', 'Waiting'], true)
+                      && ($appointmentGroup['is_grooming']
+                          ? (int) $r['appointment_id'] === $nextGroomingConsultationId
+                          : true);
                   $pickupReady = !empty($r['pickup_ready_at']) && empty($r['picked_up_at']);
                   $canMarkPickupReady = !empty($r['pickup_eligible'])
                       && !$pickupReady
                       && empty($r['picked_up_at'])
-                      && in_array($r['status'], ['Check-in', 'Waiting', 'In Consultation', 'Complete'], true)
-                      && $r['appointment_date'] <= date('Y-m-d H:i:s');
+                      && in_array($r['status'], ['In Consultation', 'Complete'], true)
+                      && !empty($r['grooming_completed_at']);
+                  $visibleStatus = !empty($r['picked_up_at'])
+                      ? 'Picked up'
+                      : ($pickupReady ? 'Ready for pickup' : (string) $r['status']);
               ?>
-                <tr data-status="<?= e($r['status']) ?>">
+                <tr data-status="<?= e($visibleStatus) ?>">
                   <td data-label="ID" class="ap-col-id"><span class="ap-id">#<?= (int) $r['appointment_id'] ?></span></td>
                   <td data-label="Date &amp; time" class="ap-nowrap">
                     <div class="ap-when">
@@ -1017,9 +1101,12 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                     <?= $assignedProvider ? e($assignedProvider) : '<span class="ap-muted">To be assigned</span>' ?>
                   </td>
                   <td data-label="Status">
-                    <span class="status <?= e(role_status_class($r['status'])) ?>"><?= e($r['status']) ?></span>
-                    <?php if (!empty($r['picked_up_at'])): ?><small class="ap-muted">Picked up <?= e(date('M j, g:i A', strtotime((string) $r['picked_up_at']))) ?></small>
-                    <?php elseif ($pickupReady): ?><span class="status pickup-ready">Ready for pickup</span><?php endif; ?>
+                    <?php if (!empty($r['picked_up_at'])): ?>
+                      <span class="status complete">Picked up</span>
+                      <small class="ap-muted"><?= e(date('M j, g:i A', strtotime((string) $r['picked_up_at']))) ?></small>
+                    <?php else: ?>
+                      <span class="status <?= e($pickupReady ? 'pickup-ready' : role_status_class($r['status'])) ?>"><?= e($visibleStatus) ?></span>
+                    <?php endif; ?>
                   </td>
                   <td data-label="Actions" class="ap-col-actions">
                     <?php if ($canApprove || $canReject || $canCancel || $canStartConsultation || $canMarkPickupReady): ?>

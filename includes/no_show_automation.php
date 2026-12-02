@@ -1,21 +1,29 @@
 <?php
 require_once __DIR__ . '/notifications.php';
 
+function staff_no_show_grace_cutoff(): string
+{
+    return (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))
+        ->modify('-15 minutes')
+        ->format('Y-m-d H:i:s');
+}
+
 function staff_process_overdue_no_shows(PDO $pdo): array
 {
+    $graceCutoff = staff_no_show_grace_cutoff();
     $result = [
         'marked' => 0,
         'transition_failures' => 0,
         'notification_failures' => 0,
     ];
 
-    $overdueStatement = $pdo->query(
+    $overdueStatement = $pdo->prepare(
         "SELECT a.appointment_id
          FROM Appointments a
          JOIN Pets p ON p.pet_id = a.pet_id
          WHERE a.status = 'Scheduled'
            AND a.archived_at IS NULL AND p.archived_at IS NULL
-           AND DATE_ADD(a.appointment_date, INTERVAL 15 MINUTE) <= NOW()
+           AND a.appointment_date <= ?
            AND EXISTS (
                SELECT 1
                FROM AppointmentServices aps
@@ -23,6 +31,7 @@ function staff_process_overdue_no_shows(PDO $pdo): array
            )
          ORDER BY a.appointment_date, a.appointment_id"
     );
+    $overdueStatement->execute([$graceCutoff]);
     $overdueIds = $overdueStatement->fetchAll(PDO::FETCH_COLUMN);
     $lockStatement = $pdo->prepare(
         "SELECT a.appointment_id, a.appointment_date, p.owner_id, p.pet_name
@@ -30,7 +39,7 @@ function staff_process_overdue_no_shows(PDO $pdo): array
          JOIN Pets p ON p.pet_id = a.pet_id
          WHERE a.appointment_id = ? AND a.status = 'Scheduled'
            AND a.archived_at IS NULL AND p.archived_at IS NULL
-           AND DATE_ADD(a.appointment_date, INTERVAL 15 MINUTE) <= NOW()
+           AND a.appointment_date <= ?
            AND EXISTS (
                SELECT 1
                FROM AppointmentServices aps
@@ -42,7 +51,7 @@ function staff_process_overdue_no_shows(PDO $pdo): array
     foreach ($overdueIds as $overdueId) {
         try {
             $pdo->beginTransaction();
-            $lockStatement->execute([(int) $overdueId]);
+            $lockStatement->execute([(int) $overdueId, $graceCutoff]);
             $appointment = $lockStatement->fetch();
             if (!$appointment) {
                 $pdo->rollBack();
@@ -81,14 +90,14 @@ function staff_process_overdue_no_shows(PDO $pdo): array
         }
     }
 
-    $automaticNoShows = $pdo->query(
+    $automaticNoShowsStatement = $pdo->prepare(
         "SELECT a.appointment_id, a.appointment_date, p.owner_id, p.pet_name, h.history_id
          FROM Appointments a
          JOIN Pets p ON p.pet_id = a.pet_id
          JOIN AppointmentStatusHistory h ON h.appointment_id = a.appointment_id
          WHERE a.status = 'No Show'
            AND a.archived_at IS NULL AND p.archived_at IS NULL
-           AND DATE_ADD(a.appointment_date, INTERVAL 15 MINUTE) <= NOW()
+           AND a.appointment_date <= ?
            AND h.new_status = 'No Show' AND h.changed_by_user_id IS NULL
            AND h.reason LIKE 'Automatically marked No Show%'
            AND h.history_id = (
@@ -103,7 +112,9 @@ function staff_process_overdue_no_shows(PDO $pdo): array
                WHERE aps.appointment_id = a.appointment_id
            )
          ORDER BY a.appointment_date, a.appointment_id"
-    )->fetchAll();
+    );
+    $automaticNoShowsStatement->execute([$graceCutoff]);
+    $automaticNoShows = $automaticNoShowsStatement->fetchAll();
 
     foreach ($automaticNoShows as $appointment) {
         try {

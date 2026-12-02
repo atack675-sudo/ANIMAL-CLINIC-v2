@@ -91,4 +91,8 @@ existing installation to allow vaccination-only appointments to be completed
 after a vaccination record is saved. Appointments with other services still
 require a finalized medical record. Fresh imports include this trigger rule.
 
+Run `migrations/018_grooming_completion_state.sql` once on an existing
+installation to track when grooming is finished before staff marks the pet
+ready for pickup. Fresh imports already include this field.
+
 PHP database settings are in `includes/database.php`.

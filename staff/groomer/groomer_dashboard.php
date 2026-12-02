@@ -30,8 +30,8 @@ $success = (($_GET['picked_up'] ?? '') === '1')
   ? 'Pickup confirmed and the grooming appointment was completed.'
   : ((($_GET['ready'] ?? '') === '1')
   ? 'The pet is ready for pickup and the owner has been notified.'
-  : ((($_GET['started'] ?? '') === '1')
-    ? 'The grooming session has started.'
+  : ((($_GET['finished'] ?? '') === '1')
+    ? 'Grooming was completed. Staff can now mark the pet ready for pickup.'
     : ((($_GET['added'] ?? '') === '1') ? 'The groomer was added to the roster.' : '')));
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -40,7 +40,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     } elseif (posted_string('action') === 'add_groomer') {
       $error = 'Groomer profile creation is only managed by clinic staff administration.';
     } elseif (
-        ($isGroomerAccount && !in_array(posted_string('action'), ['start_grooming', 'mark_ready', 'confirm_pickup'], true))
+        ($isGroomerAccount && !in_array(posted_string('action'), ['finish_grooming', 'confirm_pickup'], true))
         || (!$isGroomerAccount && posted_string('action') !== 'mark_ready')
     ) {
         $error = 'Choose a valid grooming action.';
@@ -53,6 +53,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $pdo->beginTransaction();
                 $appointmentStatement = $pdo->prepare(
                     'SELECT a.appointment_id, a.pet_id, a.appointment_date, a.status, a.pickup_ready_at, a.picked_up_at,
+                            a.grooming_completed_at,
                             p.pet_name, p.owner_id
                      FROM Appointments a
                      JOIN Pets p ON p.pet_id = a.pet_id
@@ -98,30 +99,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                   }
                 }
 
-                if (posted_string('action') === 'start_grooming') {
-                  if (!$isGroomerAccount || $appointment['status'] !== 'Check-in'
-                    || substr((string) $appointment['appointment_date'], 0, 10) !== date('Y-m-d')) {
-                    throw new InvalidArgumentException('You can only start an assigned, checked-in grooming appointment on its appointment day.');
-                  }
-                  if ($appointment['pickup_ready_at'] !== null || $appointment['picked_up_at'] !== null) {
-                    throw new InvalidArgumentException('This appointment is already ready for pickup or picked up.');
-                  }
-                  $startStatement = $pdo->prepare(
-                    "UPDATE Appointments
-                     SET status = 'In Consultation'
-                     WHERE appointment_id = ? AND status = 'Check-in'
-                       AND pickup_ready_at IS NULL AND picked_up_at IS NULL"
-                  );
-                  $startStatement->execute([(int) $appointmentId]);
-                  if ($startStatement->rowCount() !== 1) {
-                    throw new InvalidArgumentException('This grooming appointment could not be started. Refresh and try again.');
-                  }
-                  role_log($pdo, $userId, 'grooming.started', 'appointment', (int) $appointmentId, 'Grooming session started');
-                  $pdo->commit();
-                  header('Location: ' . $groomingPageUrl . 'started=1');
-                  exit;
-                }
-
                 if (posted_string('action') === 'confirm_pickup') {
                   if (!$isGroomerAccount || $appointment['pickup_ready_at'] === null
                     || $appointment['picked_up_at'] !== null
@@ -158,17 +135,41 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                   exit;
                 }
 
+                if (posted_string('action') === 'finish_grooming') {
+                  if (!$isGroomerAccount || $appointment['status'] !== 'In Consultation'
+                    || $appointment['grooming_completed_at'] !== null
+                    || $appointment['pickup_ready_at'] !== null || $appointment['picked_up_at'] !== null) {
+                    throw new InvalidArgumentException('Only an active grooming consultation can be finished.');
+                  }
+                  $finishStatement = $pdo->prepare(
+                    "UPDATE Appointments
+                     SET grooming_completed_at = NOW()
+                     WHERE appointment_id = ? AND status = 'In Consultation'
+                       AND grooming_completed_at IS NULL
+                       AND pickup_ready_at IS NULL AND picked_up_at IS NULL"
+                  );
+                  $finishStatement->execute([(int) $appointmentId]);
+                  if ($finishStatement->rowCount() !== 1) {
+                    throw new InvalidArgumentException('This grooming consultation could not be finished. Refresh and try again.');
+                  }
+                  role_log($pdo, $userId, 'grooming.finished', 'appointment', (int) $appointmentId, 'Grooming session finished');
+                  $pdo->commit();
+                  header('Location: ' . $groomingPageUrl . 'finished=1');
+                  exit;
+                }
+
                 if ($appointment['pickup_ready_at'] !== null || $appointment['picked_up_at'] !== null) {
                   throw new InvalidArgumentException('This pet is already marked ready for pickup.');
                 }
-                if (!in_array($appointment['status'], ['Check-in', 'Waiting', 'In Consultation', 'Complete'], true)
-                  || $appointment['appointment_date'] > date('Y-m-d H:i:s')) {
-                  throw new InvalidArgumentException('This grooming appointment cannot be marked ready yet.');
+                if (!in_array($appointment['status'], ['In Consultation', 'Complete'], true)
+                  || $appointment['grooming_completed_at'] === null) {
+                  throw new InvalidArgumentException('The grooming session must be completed before the pet can be marked ready for pickup.');
                 }
 
                 $pdo->prepare(
                     'UPDATE Appointments SET pickup_ready_at = NOW()
-                     WHERE appointment_id = ? AND pickup_ready_at IS NULL AND picked_up_at IS NULL'
+                     WHERE appointment_id = ? AND grooming_completed_at IS NOT NULL
+                       AND pickup_ready_at IS NULL AND picked_up_at IS NULL'
                 )->execute([(int) $appointmentId]);
                 role_log($pdo, $userId, 'grooming.pickup_ready', 'appointment', (int) $appointmentId, 'Grooming completed; pet ready for pickup');
                 role_notify_owner(
@@ -220,6 +221,7 @@ if ($isGroomerAccount) {
 
 $appointmentStatement = $pdo->prepare(
     "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.pickup_ready_at, a.picked_up_at,
+            a.grooming_completed_at,
             p.pet_id, p.pet_name, p.species, p.breed, p.photo_updated_at,
             o.full_name AS owner_name,
             (SELECT GROUP_CONCAT(DISTINCT g.full_name ORDER BY g.full_name SEPARATOR ', ')
@@ -321,12 +323,9 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                   $status = (string) $appointment['status'];
                   $pickedUp = $appointment['picked_up_at'] !== null;
                   $pickupReady = $appointment['pickup_ready_at'] !== null && !$pickedUp;
-                  $canStart = $dateKey === $todayKey
-                      && $status === 'Check-in'
-                      && !$pickupReady && !$pickedUp;
-                  $canMarkReady = !$pickupReady && !$pickedUp
-                      && in_array($status, ['Check-in', 'Waiting', 'In Consultation', 'Complete'], true)
-                      && $appointment['appointment_date'] <= date('Y-m-d H:i:s');
+                  $canFinishGrooming = $isGroomerAccount && !$pickupReady && !$pickedUp
+                      && $status === 'In Consultation'
+                      && $appointment['grooming_completed_at'] === null;
                   $petLine = trim((string) $appointment['species'] . (!empty($appointment['breed']) ? ' · ' . $appointment['breed'] : ''));
                   $photoUrl = pet_photo_url($appointment['photo_updated_at'] ?? null, (int) $appointment['pet_id']);
                 ?>
@@ -353,14 +352,7 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                   <td data-label="Actions">
                     <div class="groomer-appt-actions">
                       <a class="button secondary small" href="../staff/pets.php?pet=<?= (int) $appointment['pet_id'] ?>">History</a>
-                      <?php if ($canStart): ?>
-                        <form method="post">
-                          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                          <input type="hidden" name="action" value="start_grooming">
-                          <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
-                          <button class="button small" type="submit">Start</button>
-                        </form>
-                      <?php elseif ($pickedUp): ?>
+                      <?php if ($pickedUp): ?>
                         <span class="status complete">Picked up</span>
                         <small><?= e(date('M j, g:i A', strtotime((string) $appointment['picked_up_at']))) ?></small>
                       <?php elseif ($pickupReady): ?>
@@ -370,12 +362,12 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                           <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
                           <button class="button secondary small" type="submit">Confirm pickup</button>
                         </form>
-                      <?php elseif ($canMarkReady): ?>
+                      <?php elseif ($canFinishGrooming): ?>
                         <form method="post">
                           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                          <input type="hidden" name="action" value="mark_ready">
+                          <input type="hidden" name="action" value="finish_grooming">
                           <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
-                          <button class="button small" type="submit">Done</button>
+                          <button class="button small" type="submit">Finish grooming</button>
                         </form>
                       <?php endif; ?>
                     </div>
@@ -416,8 +408,8 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                   $pickedUp = $appointment['picked_up_at'] !== null;
                   $pickupReady = $appointment['pickup_ready_at'] !== null && !$pickedUp;
                   $canMarkReady = !$pickupReady && !$pickedUp
-                      && in_array($status, ['Check-in', 'Waiting', 'In Consultation', 'Complete'], true)
-                      && $appointment['appointment_date'] <= date('Y-m-d H:i:s');
+                      && in_array($status, ['In Consultation', 'Complete'], true)
+                      && $appointment['grooming_completed_at'] !== null;
                   $petLine = trim((string) $appointment['species'] . (!empty($appointment['breed']) ? ' · ' . $appointment['breed'] : ''));
                   $searchText = mb_strtolower(implode(' ', [
                       $appointment['pet_name'], $appointment['owner_name'], $appointment['service_names'] ?? '',
