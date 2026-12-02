@@ -643,6 +643,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 role_notify_role($pdo, 'admin', 'appointment', 'Appointment cancelled', 'Appointment #' . $id . ' was cancelled.', 'admin/appointments.php', 'appointment_cancelled_admin_' . $id);
             } elseif ($action === 'start_consultation' && in_array($row['status'], ['Check-in', 'Waiting'], true)) {
+                if ($row['appointment_date'] > date('Y-m-d H:i:s')) {
+                    throw new InvalidArgumentException('Consultation can only start at or after the appointment time.');
+                }
                 $groomingService = $pdo->prepare(
                     "SELECT EXISTS(
                         SELECT 1
@@ -655,8 +658,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $groomingService->execute([$id]);
                 $isGroomingAppointment = (bool) $groomingService->fetchColumn();
                 if ($isGroomingAppointment) {
-                    if ($row['appointment_date'] > date('Y-m-d H:i:s')
-                        || $row['grooming_completed_at'] !== null
+                    if ($row['grooming_completed_at'] !== null
                         || $row['pickup_ready_at'] !== null
                         || $row['picked_up_at'] !== null) {
                         throw new InvalidArgumentException('This grooming appointment is not ready to start.');
@@ -1066,7 +1068,9 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   $canApprove = $r['status'] === 'Pending';
                   $canReject = $canApprove;
                   $canCancel = in_array($r['status'], ['Pending', 'Scheduled', 'Check-in'], true);
-                  $canStartConsultation = in_array($r['status'], ['Check-in', 'Waiting'], true)
+                  $appointmentTimeReached = $ts !== false && $ts <= time();
+                  $canStartConsultation = $appointmentTimeReached
+                      && in_array($r['status'], ['Check-in', 'Waiting'], true)
                       && ($appointmentGroup['is_grooming']
                           ? (int) $r['appointment_id'] === $nextGroomingConsultationId
                           : true);
