@@ -1103,7 +1103,10 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   <td data-label="Status">
                     <?php if (!empty($r['picked_up_at'])): ?>
                       <span class="status complete">Picked up</span>
-                      <small class="ap-muted"><?= e(date('M j, g:i A', strtotime((string) $r['picked_up_at']))) ?></small>
+                      <?php $pickupTimestamp = strtotime((string) $r['picked_up_at']); ?>
+                      <small class="ap-muted ap-pickup-time">
+                        Confirmed <time datetime="<?= e(date('c', $pickupTimestamp)) ?>"><?= e(date('M j, Y, g:i A', $pickupTimestamp)) ?></time>
+                      </small>
                     <?php else: ?>
                       <span class="status <?= e($pickupReady ? 'pickup-ready' : role_status_class($r['status'])) ?>"><?= e($visibleStatus) ?></span>
                     <?php endif; ?>
@@ -1290,6 +1293,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       .ap-table .ap-when b,.ap-table .ap-when em{display:block;font-style:normal}
       .ap-table .ap-when-date{color:#002e4a;font-size:.9rem;font-weight:700}
       .ap-table .ap-when-time{color:#42637e;font-size:.84rem;font-weight:400;white-space:normal}
+      .ap-table td .ap-pickup-time{display:block;max-width:100%;margin-top:4px;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
 
       .ap-pet{display:flex;align-items:center;gap:8px;min-width:0}
       .ap-pet-name{color:#002e4a;font-weight:700;font-size:.9rem}
