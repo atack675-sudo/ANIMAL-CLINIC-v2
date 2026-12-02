@@ -234,6 +234,7 @@ function booking_cross_category_pet_appointments(PDO $pdo, ?int $petId, string $
          FROM AppointmentServices aps
          JOIN Appointments a ON a.appointment_id = aps.appointment_id
          WHERE aps.groomer_id IN ($in)
+           AND a.archived_at IS NULL
            AND a.appointment_date < DATE_ADD(?, INTERVAL 1 DAY)
            AND DATE_ADD(a.appointment_date, INTERVAL a.duration_minutes MINUTE) > ?
            AND a.status IN ($statusPlaceholders)
@@ -1006,6 +1007,7 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && posted
                 'staff/staff/appointments.php',
                 'appointment_request_staff_' . $appointmentId
             );
+            $assignedProviderNotified = 0;
             if ($serviceType === 'grooming' && $assignedGroomer) {
               $assignedGroomerUser = $pdo->prepare(
                 "SELECT u.user_id
@@ -1017,16 +1019,26 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && posted
               $assignedGroomerUser->execute([(int) $assignedGroomer['groomer_id']]);
               $assignedGroomerUserId = (int) $assignedGroomerUser->fetchColumn();
               if ($assignedGroomerUserId > 0) {
-                $staffNotified += notification_send_users(
+                $assignedProviderNotified = notification_send_users(
                   $pdo,
                   [$assignedGroomerUserId],
                   'appointment',
                   'New grooming appointment request',
                   $notice,
                   'staff/groomer/groomer_dashboard.php',
-                  'appointment_request_staff_' . $appointmentId
+                  'appointment_request_groomer_' . $appointmentId
                 );
               }
+            } elseif ($serviceType === 'veterinary' && $assignedVet) {
+              $assignedProviderNotified = notification_send_users(
+                $pdo,
+                notification_vet_users($pdo, (int) $assignedVet['vet_id']),
+                'appointment',
+                'New veterinary appointment request',
+                $notice,
+                'vet/appointments.php',
+                'appointment_request_vet_' . $appointmentId
+              );
             }
             notification_send_users(
                 $pdo,
@@ -1039,6 +1051,9 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && posted
             );
             if ($staffNotified === 0) {
                 error_log('Appointment request created without an active staff/admin notification recipient.');
+            }
+            if ($assignedProviderNotified === 0) {
+                error_log('Appointment request created without an active assigned groomer/veterinarian notification recipient.');
             }
 
             $pdo->commit();

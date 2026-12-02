@@ -8,9 +8,22 @@ function staff_no_show_grace_cutoff(): string
         ->format('Y-m-d H:i:s');
 }
 
-function staff_process_overdue_no_shows(PDO $pdo): array
+function staff_process_overdue_no_shows(PDO $pdo, ?int $groomerId = null): array
 {
+    if ($groomerId !== null && $groomerId < 1) {
+        throw new InvalidArgumentException('Choose a valid groomer profile.');
+    }
+
     $graceCutoff = staff_no_show_grace_cutoff();
+    $groomerFilter = $groomerId === null ? '' : "
+           AND EXISTS (
+               SELECT 1
+               FROM AppointmentServices assigned_aps
+               JOIN Services assigned_service ON assigned_service.service_id = assigned_aps.service_id
+               WHERE assigned_aps.appointment_id = a.appointment_id
+                 AND assigned_aps.groomer_id = ?
+                 AND assigned_service.service_category = 'Grooming & Hygiene'
+           )";
     $result = [
         'marked' => 0,
         'transition_failures' => 0,
@@ -29,9 +42,10 @@ function staff_process_overdue_no_shows(PDO $pdo): array
                FROM AppointmentServices aps
                WHERE aps.appointment_id = a.appointment_id
            )
+           $groomerFilter
          ORDER BY a.appointment_date, a.appointment_id"
     );
-    $overdueStatement->execute([$graceCutoff]);
+    $overdueStatement->execute($groomerId === null ? [$graceCutoff] : [$graceCutoff, $groomerId]);
     $overdueIds = $overdueStatement->fetchAll(PDO::FETCH_COLUMN);
     $lockStatement = $pdo->prepare(
         "SELECT a.appointment_id, a.appointment_date, p.owner_id, p.pet_name
@@ -45,13 +59,18 @@ function staff_process_overdue_no_shows(PDO $pdo): array
                FROM AppointmentServices aps
                WHERE aps.appointment_id = a.appointment_id
            )
+           $groomerFilter
          FOR UPDATE"
     );
 
     foreach ($overdueIds as $overdueId) {
         try {
             $pdo->beginTransaction();
-            $lockStatement->execute([(int) $overdueId, $graceCutoff]);
+            $lockStatement->execute(
+                $groomerId === null
+                    ? [(int) $overdueId, $graceCutoff]
+                    : [(int) $overdueId, $graceCutoff, $groomerId]
+            );
             $appointment = $lockStatement->fetch();
             if (!$appointment) {
                 $pdo->rollBack();
@@ -111,9 +130,10 @@ function staff_process_overdue_no_shows(PDO $pdo): array
                FROM AppointmentServices aps
                WHERE aps.appointment_id = a.appointment_id
            )
+           $groomerFilter
          ORDER BY a.appointment_date, a.appointment_id"
     );
-    $automaticNoShowsStatement->execute([$graceCutoff]);
+    $automaticNoShowsStatement->execute($groomerId === null ? [$graceCutoff] : [$graceCutoff, $groomerId]);
     $automaticNoShows = $automaticNoShowsStatement->fetchAll();
 
     foreach ($automaticNoShows as $appointment) {

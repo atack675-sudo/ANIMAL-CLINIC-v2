@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../includes/role_layout.php';
 require_once __DIR__ . '/../../includes/pet_photos.php';
+require_once __DIR__ . '/../../includes/no_show_automation.php';
 require_role(['staff']);
 
 $pdo = db();
@@ -14,6 +15,18 @@ $staffPositionStatement = $pdo->prepare(
 $staffPositionStatement->execute([$userId]);
 $isGroomerAccount = $staffPositionStatement->fetchColumn() === 'Groomer';
 $groomingPageUrl = 'groomer_dashboard.php' . (auth_session_context() === 'staff' ? '?session_context=staff&' : '?');
+$assignedAppointmentsUrl = 'grooming_appointments.php' . (auth_session_context() === 'staff' ? '?session_context=staff' : '');
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
+    && $isGroomerAccount
+    && posted_string('return_to') === 'assigned_appointments') {
+  $returnFilter = posted_string('return_filter');
+  if (!in_array($returnFilter, ['all', 'today', 'upcoming', 'completed', 'cancelled'], true)) {
+    $returnFilter = 'all';
+  }
+  $groomingPageUrl = 'grooming_appointments.php'
+    . (auth_session_context() === 'staff' ? '?session_context=staff&' : '?')
+    . 'filter=' . rawurlencode($returnFilter) . '&';
+}
 $currentGroomerStatement = $pdo->prepare(
   "SELECT g.groomer_id, g.full_name,
       (COALESCE(s.can_manage_groomer_schedules, 0) = 1 OR s.`role` = 'Groomer') AS has_schedule_access
@@ -26,13 +39,36 @@ $currentGroomerStatement->execute([$userId]);
 $currentGroomer = $currentGroomerStatement->fetch();
 $currentGroomerId = (int) ($currentGroomer['groomer_id'] ?? 0);
 $error = '';
+$noShowSweepSucceeded = true;
+if ($isGroomerAccount && $currentGroomerId > 0 && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+  try {
+    $noShowSweep = staff_process_overdue_no_shows($pdo, $currentGroomerId);
+    if ($noShowSweep['transition_failures'] > 0) {
+      $noShowSweepSucceeded = false;
+      $error = $noShowSweep['transition_failures'] . ' overdue grooming appointment status'
+        . ($noShowSweep['transition_failures'] === 1 ? ' could' : 'es could')
+        . ' not be updated. Reload the page or contact clinic staff.';
+    }
+    if ($noShowSweep['notification_failures'] > 0) {
+      $error = trim($error . ' ' . $noShowSweep['notification_failures']
+        . ' No Show owner notification' . ($noShowSweep['notification_failures'] === 1 ? ' could' : 's could')
+        . ' not be sent; review the PHP error log.');
+    }
+  } catch (Throwable $exception) {
+    $noShowSweepSucceeded = false;
+    error_log('Groomer dashboard No Show sweep failed: ' . $exception->getMessage());
+    $error = 'Overdue grooming appointments could not be checked. Please reload or contact clinic staff.';
+  }
+}
 $success = (($_GET['picked_up'] ?? '') === '1')
   ? 'Pickup confirmed and the grooming appointment was completed.'
   : ((($_GET['ready'] ?? '') === '1')
   ? 'The pet is ready for pickup and the owner has been notified.'
   : ((($_GET['finished'] ?? '') === '1')
     ? 'Grooming was completed. Staff can now mark the pet ready for pickup.'
-    : ((($_GET['added'] ?? '') === '1') ? 'The groomer was added to the roster.' : '')));
+    : ((($_GET['started'] ?? '') === '1')
+      ? 'Grooming has started.'
+      : ((($_GET['added'] ?? '') === '1') ? 'The groomer was added to the roster.' : ''))));
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (!csrf_valid(posted_string('csrf'))) {
@@ -40,7 +76,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     } elseif (posted_string('action') === 'add_groomer') {
       $error = 'Groomer profile creation is only managed by clinic staff administration.';
     } elseif (
-        ($isGroomerAccount && !in_array(posted_string('action'), ['finish_grooming', 'confirm_pickup'], true))
+        ($isGroomerAccount && !in_array(posted_string('action'), ['start_grooming', 'finish_grooming', 'confirm_pickup'], true))
         || (!$isGroomerAccount && posted_string('action') !== 'mark_ready')
     ) {
         $error = 'Choose a valid grooming action.';
@@ -50,20 +86,29 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $error = 'Choose a valid appointment.';
         } else {
             try {
+                if ($isGroomerAccount && posted_string('action') === 'start_grooming') {
+                  $noShowSweep = staff_process_overdue_no_shows($pdo, $currentGroomerId);
+                  if ($noShowSweep['transition_failures'] > 0) {
+                    throw new InvalidArgumentException('Overdue grooming appointments could not be checked. Please reload and try again.');
+                  }
+                }
                 $pdo->beginTransaction();
                 $appointmentStatement = $pdo->prepare(
-                    'SELECT a.appointment_id, a.pet_id, a.appointment_date, a.status, a.pickup_ready_at, a.picked_up_at,
-                            a.grooming_completed_at,
+                    'SELECT a.appointment_id, a.pet_id, a.appointment_date, a.status,
+                            a.pickup_ready_at, a.picked_up_at, a.grooming_completed_at,
                             p.pet_name, p.owner_id
                      FROM Appointments a
                      JOIN Pets p ON p.pet_id = a.pet_id
-                     WHERE a.appointment_id = ?
+                     WHERE a.appointment_id = ? AND a.archived_at IS NULL AND p.archived_at IS NULL
                      FOR UPDATE'
                 );
                 $appointmentStatement->execute([(int) $appointmentId]);
                 $appointment = $appointmentStatement->fetch();
                 if (!$appointment) {
                     throw new InvalidArgumentException('Appointment not found.');
+                }
+                if ($isGroomerAccount && $appointment['status'] === 'Pending') {
+                    throw new InvalidArgumentException('This appointment is awaiting front desk approval.');
                 }
                 $groomingStatement = $pdo->prepare(
                     "SELECT EXISTS(
@@ -97,6 +142,83 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                   if (!(int) $assignedStatement->fetchColumn()) {
                     throw new InvalidArgumentException('You can only update appointments assigned to you.');
                   }
+                }
+
+                if (posted_string('action') === 'start_grooming') {
+                  if ($appointment['status'] === 'No Show') {
+                    throw new InvalidArgumentException('This appointment was automatically marked No Show after the 15-minute grace period.');
+                  }
+                  if (!$isGroomerAccount
+                    || !in_array($appointment['status'], ['Scheduled', 'Check-in', 'Waiting'], true)
+                    || $appointment['grooming_completed_at'] !== null
+                    || $appointment['pickup_ready_at'] !== null
+                    || $appointment['picked_up_at'] !== null) {
+                    throw new InvalidArgumentException('This grooming appointment is not ready to start.');
+                  }
+                  $clinicTimezone = new DateTimeZone('Asia/Manila');
+                  $now = new DateTimeImmutable('now', $clinicTimezone);
+                  $appointmentStart = new DateTimeImmutable((string) $appointment['appointment_date'], $clinicTimezone);
+                  if ($now < $appointmentStart) {
+                    throw new InvalidArgumentException('Grooming can only start at or after the appointment time.');
+                  }
+                  if ($appointment['status'] === 'Scheduled'
+                    && $now >= $appointmentStart->modify('+15 minutes')) {
+                    throw new InvalidArgumentException('The 15-minute grace period has passed. This appointment will be marked No Show.');
+                  }
+                  $activeGroomingStatement = $pdo->prepare(
+                    "SELECT active_appointment.appointment_id
+                     FROM Appointments active_appointment
+                     JOIN AppointmentServices active_aps ON active_aps.appointment_id = active_appointment.appointment_id
+                     JOIN Services active_service ON active_service.service_id = active_aps.service_id
+                     WHERE active_aps.groomer_id = ?
+                       AND active_service.service_category = 'Grooming & Hygiene'
+                       AND active_appointment.status = 'In Consultation'
+                       AND active_appointment.archived_at IS NULL
+                       AND active_appointment.appointment_id <> ?
+                     LIMIT 1 FOR UPDATE"
+                  );
+                  $activeGroomingStatement->execute([$currentGroomerId, (int) $appointmentId]);
+                  if ($activeGroomingStatement->fetchColumn()) {
+                    throw new InvalidArgumentException('Finish your active grooming consultation before starting another appointment.');
+                  }
+                  $startUpdate = $pdo->prepare(
+                    "UPDATE Appointments SET status = 'In Consultation'
+                     WHERE appointment_id = ? AND status = ?"
+                  );
+                  $startUpdate->execute([(int) $appointmentId, (string) $appointment['status']]);
+                  if ($startUpdate->rowCount() !== 1) {
+                    throw new InvalidArgumentException('This appointment has already changed. Refresh and try again.');
+                  }
+                  appointment_record_status_history(
+                    $pdo,
+                    (int) $appointmentId,
+                    (string) $appointment['status'],
+                    'In Consultation',
+                    $userId,
+                    'Grooming started by the assigned groomer.'
+                  );
+                  role_log($pdo, $userId, 'grooming.started', 'appointment', (int) $appointmentId, $appointment['status'] . ' -> In Consultation');
+                  role_notify_owner(
+                    $pdo,
+                    (int) $appointment['owner_id'],
+                    'appointment',
+                    'Grooming started',
+                    'Grooming for ' . $appointment['pet_name'] . ' has started.',
+                    'client/appointments.php',
+                    'grooming_started_owner_' . (int) $appointmentId
+                  );
+                  role_notify_role(
+                    $pdo,
+                    'admin',
+                    'appointment',
+                    'Grooming started',
+                    'Grooming for ' . $appointment['pet_name'] . ' (appointment #' . (int) $appointmentId . ') has started.',
+                    'admin/appointments.php',
+                    'grooming_started_admin_' . (int) $appointmentId
+                  );
+                  $pdo->commit();
+                  header('Location: ' . $groomingPageUrl . 'started=1');
+                  exit;
                 }
 
                 if (posted_string('action') === 'confirm_pickup') {
@@ -201,8 +323,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 $appointmentFilter = '';
+$appointmentVisibilityFilter = '';
+$appointmentTodayFilter = '';
 $appointmentParameters = [];
 if ($isGroomerAccount) {
+  $appointmentVisibilityFilter = "AND a.status <> 'Pending'";
+  $appointmentTodayFilter = 'AND a.appointment_date >= CURRENT_DATE AND a.appointment_date < DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)';
   if ($currentGroomerId > 0) {
     $appointmentFilter = "AND EXISTS (
         SELECT 1
@@ -211,8 +337,7 @@ if ($isGroomerAccount) {
         WHERE assigned_aps.appointment_id = a.appointment_id
           AND assigned_aps.groomer_id = ?
           AND assigned_service.service_category = 'Grooming & Hygiene'
-    )
-    AND a.picked_up_at IS NULL";
+    )";
     $appointmentParameters[] = $currentGroomerId;
   } else {
     $appointmentFilter = 'AND 1 = 0';
@@ -238,7 +363,11 @@ $appointmentStatement = $pdo->prepare(
      FROM Appointments a
      JOIN Pets p ON p.pet_id = a.pet_id
      JOIN PetOwners o ON o.owner_id = p.owner_id
-     WHERE a.status NOT IN ('Cancelled', 'Rejected')
+     WHERE a.archived_at IS NULL
+       AND p.archived_at IS NULL
+       AND a.status NOT IN ('Cancelled', 'Rejected')
+       $appointmentVisibilityFilter
+       $appointmentTodayFilter
        $appointmentFilter
        AND EXISTS (
            SELECT 1
@@ -269,8 +398,8 @@ foreach ($appointments as $appointment) {
 
 $groomerMenuActive = $isGroomerAccount ? ['dashboard'] : ['grooming'];
 $pageTitle = $isGroomerAccount ? 'Dashboard' : 'Grooming';
-$pageSubtitle = $isGroomerAccount ? 'Your assigned grooming appointments' : 'View grooming appointments and pickup status';
-role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (array $context) use ($appointments, $currentGroomer, $currentGroomerId, $readyCount, $waitingCount, $error, $success, $isGroomerAccount): void {
+$pageSubtitle = $isGroomerAccount ? "Today's assigned grooming appointments" : 'View grooming appointments and pickup status';
+role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (array $context) use ($appointments, $currentGroomer, $currentGroomerId, $readyCount, $waitingCount, $error, $success, $isGroomerAccount, $assignedAppointmentsUrl, $noShowSweepSucceeded): void {
     ?>
     <style>
       .groomer-pet-cell{min-width:150px;white-space:nowrap}
@@ -301,7 +430,13 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
     <?php endif; ?>
 
     <section class="panel">
-      <div class="panel-header"><h2>Grooming appointments</h2><span class="data-count"><?= count($appointments) ?> visits</span></div>
+      <div class="panel-header">
+        <h2><?= $isGroomerAccount ? "Today's grooming appointments" : 'Grooming appointments' ?></h2>
+        <span class="data-count"><?= count($appointments) ?> visits</span>
+        <?php if ($isGroomerAccount): ?>
+          <a class="button secondary small" href="<?= e($assignedAppointmentsUrl) ?>">All assigned appointments</a>
+        <?php endif; ?>
+      </div>
       <?php if ($isGroomerAccount): ?>
         <div class="panel-body table-search-toolbar">
           <label class="field">Search grooming visits
@@ -327,6 +462,14 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                   $canFinishGrooming = $isGroomerAccount && !$pickupReady && !$pickedUp
                       && $status === 'In Consultation'
                       && $appointment['grooming_completed_at'] === null;
+                  $canOfferStart = $isGroomerAccount && !$pickupReady && !$pickedUp
+                      && in_array($status, ['Scheduled', 'Check-in', 'Waiting'], true);
+                  $appointmentStart = $timestamp === false ? 0 : $timestamp;
+                  $noShowAt = $appointmentStart + (15 * 60);
+                  $canStartGrooming = $canOfferStart
+                      && $timestamp !== false
+                      && $appointmentStart <= time()
+                      && ($status !== 'Scheduled' || time() < $noShowAt);
                   $petLine = trim((string) $appointment['species'] . (!empty($appointment['breed']) ? ' · ' . $appointment['breed'] : ''));
                   $photoUrl = pet_photo_url($appointment['photo_updated_at'] ?? null, (int) $appointment['pet_id']);
                 ?>
@@ -363,6 +506,20 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                           <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
                           <button class="button secondary small" type="submit">Confirm pickup</button>
                         </form>
+                      <?php elseif ($canOfferStart): ?>
+                        <form method="post" data-start-grooming-form
+                          data-appointment-start="<?= $appointmentStart ?>"
+                          data-no-show-at="<?= $noShowAt ?>"
+                          data-appointment-status="<?= e($status) ?>"
+                          <?= $canStartGrooming ? '' : 'hidden' ?>>
+                          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                          <input type="hidden" name="action" value="start_grooming">
+                          <input type="hidden" name="appointment_id" value="<?= (int) $appointment['appointment_id'] ?>">
+                          <button class="button small" type="submit">Start grooming</button>
+                        </form>
+                        <?php if (!$canStartGrooming): ?>
+                          <small data-start-note>Starts at <?= e(date('g:i A', $timestamp)) ?></small>
+                        <?php endif; ?>
                       <?php elseif ($canFinishGrooming): ?>
                         <form method="post">
                           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -378,8 +535,8 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
               <tr class="empty-row" id="groomer-appointment-empty" <?= $appointments ? 'hidden' : '' ?>>
                 <td colspan="6">
                   <div class="empty-state-box">
-                    <strong><?= $appointments ? 'No appointments match' : 'No assigned appointments yet' ?></strong>
-                    <small><?= $appointments ? 'Try a different search term.' : 'Grooming appointments assigned to you will appear here.' ?></small>
+                    <strong><?= $appointments ? 'No appointments match' : 'No grooming appointments today' ?></strong>
+                    <small><?= $appointments ? 'Try a different search term.' : 'Your approved appointments assigned for today will appear here.' ?></small>
                   </div>
                 </td>
               </tr>
@@ -488,6 +645,30 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
           var servicesContent = document.getElementById('groomer-services-content');
           var emptyTitle = emptyRow.querySelector('strong');
           var emptyText = emptyRow.querySelector('small');
+          var noShowSweepSucceeded = <?= $noShowSweepSucceeded ? 'true' : 'false' ?>;
+
+          function updateStartActions() {
+            var now = Math.floor(Date.now() / 1000);
+            var shouldReloadForNoShow = false;
+            rows.forEach(function (row) {
+              var form = row.querySelector('[data-start-grooming-form]');
+              if (!form) return;
+              var startAt = Number(form.dataset.appointmentStart);
+              var noShowAt = Number(form.dataset.noShowAt);
+              var status = form.dataset.appointmentStatus;
+              if (status === 'Scheduled' && now >= noShowAt && noShowSweepSucceeded) {
+                shouldReloadForNoShow = true;
+                return;
+              }
+              form.hidden = now < startAt || (status === 'Scheduled' && now >= noShowAt);
+              var startNote = row.querySelector('[data-start-note]');
+              if (startNote) startNote.hidden = !form.hidden;
+            });
+            if (shouldReloadForNoShow) window.location.reload();
+          }
+
+          updateStartActions();
+          window.setInterval(updateStartActions, 15000);
 
           search.addEventListener('input', function () {
             var query = search.value.trim().toLocaleLowerCase();
@@ -498,10 +679,10 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
               if (matches) visible++;
             });
             emptyRow.hidden = rows.length > 0 && visible > 0;
-            emptyTitle.textContent = rows.length > 0 ? 'No appointments match' : 'No assigned appointments yet';
+            emptyTitle.textContent = rows.length > 0 ? 'No appointments match' : 'No grooming appointments today';
             emptyText.textContent = rows.length > 0
               ? 'Try a different search term.'
-              : 'Grooming appointments assigned to you will appear here.';
+              : 'Your approved appointments assigned for today will appear here.';
             count.textContent = query ? visible + ' matching visits' : '';
           });
 

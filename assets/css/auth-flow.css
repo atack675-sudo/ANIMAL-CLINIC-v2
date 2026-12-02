@@ -116,6 +116,15 @@ body.auth-page {
   text-decoration: none;
 }
 
+.logout-back-form { margin: 0; }
+.back[type="submit"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
 .back-icon {
   width: 34px;
   height: 34px;

@@ -8,6 +8,7 @@ require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/pet_photos.php';
 require_once __DIR__ . '/../includes/notifications.php';
+require_once __DIR__ . '/../includes/appointment_priority.php';
 
 /* ---------- EDIT THIS: clinic details + booking rules ---------- */
 const CLINIC_INFO = [
@@ -133,7 +134,7 @@ function client_upcoming(PDO $pdo, int $owner, int $limit = 20, ?string $service
     $pickupReadyCondition = "(a.pickup_ready_at IS NOT NULL AND a.picked_up_at IS NULL
                               AND a.status NOT IN ('Cancelled','Rejected'))";
     $pickedUpFilter = 'AND a.picked_up_at IS NULL';
-    $orderBy = 'a.appointment_date ASC';
+    $orderBy = appointment_priority_case('a') . ', a.appointment_date ASC, a.appointment_id ASC';
     if ($serviceType === 'grooming') {
         $serviceFilter = "AND EXISTS (
             SELECT 1 FROM AppointmentServices aps
@@ -223,7 +224,9 @@ function client_past(PDO $pdo, int $owner, int $limit = 50, ?string $serviceType
                                       )
                                   )
                                   $serviceFilter
-                                  ORDER BY " . ($serviceType === 'grooming' ? 'COALESCE(a.picked_up_at, a.appointment_date)' : 'a.appointment_date') . " DESC LIMIT " . (int) $limit, [$owner]);
+                                  ORDER BY " . appointment_priority_case('a') . ",
+                                  " . ($serviceType === 'grooming' ? 'COALESCE(a.picked_up_at, a.appointment_date)' : 'a.appointment_date') . " DESC,
+                                  a.appointment_id DESC LIMIT " . (int) $limit, [$owner]);
 }
 
 function client_unpaid(PDO $pdo, int $owner): array
@@ -391,7 +394,8 @@ function client_boot(): array
         $st->execute([$c['userId']]);
         $account = $st->fetch();
         if (!$account) {
-            header('Location: ../logout.php?session_context=client');
+            destroy_auth_session('client');
+            header('Location: ../login.php?msg=account_unavailable');
             exit;
         }
         $c['fullName'] = trim((string) $account['full_name']);
@@ -509,7 +513,7 @@ function client_header(array $c, string $title, string $subtitle, string $active
     .side-nav{display:grid;gap:5px}
     .nav-item{min-height:44px;padding:9px 12px;display:grid;grid-template-columns:23px minmax(0,1fr);align-items:center;gap:12px;color:#eaf3fa;border-radius:10px;font-size:.92rem;text-decoration:none;transition:background-color .15s}
     .nav-item svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2}
-    .nav-item:hover,.nav-item.active{color:#fff;background:var(--blue-500)}.logout-link{margin-top:14px}
+    .nav-item:hover,.nav-item.active{color:#fff;background:var(--blue-500)}.logout-link{margin-top:14px}.logout-form{margin:0}.logout-form .nav-item{width:100%;border:0;background:transparent;text-align:left;font-family:inherit;cursor:pointer}
     .main-area{min-width:0;min-height:0;display:grid;grid-template-rows:76px minmax(0,1fr);overflow:hidden}
     .topbar{z-index:5;padding:10px clamp(18px,2.4vw,36px);display:flex;align-items:center;justify-content:space-between;gap:16px;background:linear-gradient(100deg,var(--blue-50),#fff 76%);border-bottom:1px solid var(--line);box-shadow:0 2px 9px rgba(0,46,74,.06)}
     .topbar h1{margin:0;color:var(--blue-900);font-size:1.48rem;line-height:1.2}.topbar p{margin:2px 0 0;color:var(--blue-700);font-size:.91rem}
@@ -1034,7 +1038,10 @@ function client_header(array $c, string $title, string $subtitle, string $active
         <?php foreach ($nav as $key => $n): ?>
           <a class="nav-item<?= $key === $active ? ' active' : '' ?>" href="<?= e($n[0]) ?>"<?= $key === $active ? ' aria-current="page"' : '' ?>><svg viewBox="0 0 24 24" aria-hidden="true"><?= $n[2] ?></svg><span><?= e($n[1]) ?></span></a>
         <?php endforeach; ?>
-        <a class="nav-item logout-link" href="../logout.php?session_context=client"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span>Logout</span></a>
+        <form class="logout-form" method="post" action="../logout.php?session_context=client">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="nav-item logout-link" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span>Logout</span></button>
+        </form>
       </nav>
     </aside>
     <div class="main-area">

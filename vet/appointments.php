@@ -156,8 +156,9 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
          JOIN Pets p ON p.pet_id = a.pet_id
          JOIN PetOwners o ON o.owner_id = p.owner_id
          WHERE a.vet_id = ? AND a.archived_at IS NULL AND p.archived_at IS NULL
-           AND a.approved_at IS NOT NULL
-         ORDER BY (a.appointment_date >= CURRENT_DATE) DESC,
+           AND a.status NOT IN ('Pending', 'Rejected')
+         ORDER BY " . appointment_priority_case('a') . ",
+                  (a.appointment_date >= CURRENT_DATE) DESC,
                   CASE WHEN a.appointment_date >= CURRENT_DATE THEN a.appointment_date END ASC,
                   a.appointment_date DESC"
     );
@@ -448,7 +449,7 @@ role_render('vet', ['appointments'], 'My Appointments', 'Appointments assigned t
          JOIN Pets p ON p.pet_id = a.pet_id
          JOIN PetOwners o ON o.owner_id = p.owner_id
          WHERE a.vet_id = ? AND a.archived_at IS NULL AND p.archived_at IS NULL
-           AND a.approved_at IS NOT NULL
+           AND a.status <> 'Pending'
            AND a.appointment_date >= CURRENT_DATE
            AND a.appointment_date < DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)
            AND a.status IN ('In Consultation', 'Waiting', 'Check-in', 'Scheduled')

@@ -3,6 +3,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/appointment_history.php';
+require_once __DIR__ . '/appointment_priority.php';
 
 date_default_timezone_set('Asia/Manila');
 
@@ -237,6 +238,7 @@ function role_render(string $role, array $active, string $title, string $subtitl
     if ($role === 'staff' && $staffPosition === 'Groomer') {
         $menus['staff'] = [
             ['dashboard', 'Dashboard', $groomerPagePrefix . 'groomer_dashboard.php'],
+            ['appointments', 'Assigned Appointments', $groomerPagePrefix . 'grooming_appointments.php'],
             ['schedules', 'My Schedule', $groomerPagePrefix . 'groomer_schedule.php'],
             ['pets', 'Pet Records', 'pets.php'],
             ['settings', 'Settings', $groomerPagePrefix . 'settings.php'],
@@ -381,7 +383,10 @@ function role_render(string $role, array $active, string $title, string $subtitl
             <?= role_nav_icon($key, $role) ?><span><?= e($label) ?></span>
           </a>
         <?php endforeach; ?>
-        <a class="nav-item logout-link" href="<?= e(app_path('logout.php?session_context=' . rawurlencode($logoutContext))) ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span>Log out</span></a>
+        <form class="logout-form" method="post" action="<?= e(app_path('logout.php?session_context=' . rawurlencode($logoutContext))) ?>">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="nav-item logout-link" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span>Log out</span></button>
+        </form>
       </nav>
     </aside>
     <div class="main-area">
@@ -409,7 +414,10 @@ function role_render(string $role, array $active, string $title, string $subtitl
                     $roleLocalLink = false;
                     if ($role === 'staff' && $staffPosition === 'Groomer') {
                         $notificationPage = basename((string) parse_url($link, PHP_URL_PATH));
-                        if (in_array($notificationPage, ['appointments.php', 'groomer.php', 'groomer_dashboard.php'], true)) {
+                        if ($notificationPage === 'grooming_appointments.php') {
+                            $link = $groomerPagePrefix . 'grooming_appointments.php';
+                            $roleLocalLink = true;
+                        } elseif (in_array($notificationPage, ['appointments.php', 'groomer.php', 'groomer_dashboard.php'], true)) {
                             $link = $groomerPagePrefix . 'groomer_dashboard.php';
                             $roleLocalLink = true;
                         } elseif (in_array($notificationPage, ['groomer_schedule.php', 'schedules.php'], true)) {

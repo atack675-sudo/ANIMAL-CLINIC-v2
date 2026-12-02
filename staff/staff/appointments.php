@@ -163,11 +163,11 @@ function staff_assert_appointment_available(PDO $pdo, array $appointment): void
     if ($vetId < 1) {
     $groomingServices = $pdo->prepare(
       "SELECT COUNT(DISTINCT aps.service_id) AS service_count,
-          COUNT(DISTINCT CASE WHEN s.is_active = 1 AND s.service_name IN (
-            'Ear Cleaning & Flea Check',
-            'Full Grooming (Bath, Haircut, Nail Trim, Ear Cleaning)',
-            'Nail Trimming'
-          ) AND aps.groomer_id IS NOT NULL THEN aps.service_id END) AS grooming_count,
+          COUNT(DISTINCT CASE
+            WHEN s.is_active = 1
+             AND s.service_category = 'Grooming & Hygiene'
+             AND aps.groomer_id IS NOT NULL
+            THEN aps.service_id END) AS grooming_count,
           COUNT(DISTINCT aps.groomer_id) AS groomer_count,
           MIN(aps.groomer_id) AS groomer_id,
           MAX(aps.groomer_id) AS max_groomer_id
@@ -251,7 +251,7 @@ function staff_assert_appointment_available(PDO $pdo, array $appointment): void
         "SELECT a.appointment_id
          FROM Appointments a
          JOIN AppointmentServices aps ON aps.appointment_id = a.appointment_id
-         WHERE aps.groomer_id = ? AND a.appointment_id <> ?
+         WHERE aps.groomer_id = ? AND a.appointment_id <> ? AND a.archived_at IS NULL
            AND a.appointment_date < ?
            AND DATE_ADD(a.appointment_date, INTERVAL a.duration_minutes MINUTE) > ?
            AND a.status IN ($statusPlaceholders)
@@ -606,7 +606,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 $success = 'Appointment approved.';
                 role_notify_owner($pdo, (int) $row['owner_id'], 'appointment', 'Appointment approved', 'Your appointment has been approved.', 'client/appointments.php', 'appointment_approved_' . $id);
-                role_notify_vet($pdo, $row['vet_id'] ? (int) $row['vet_id'] : null, 'appointment', 'Appointment scheduled', 'Appointment #' . $id . ' is scheduled.', 'vet/appointments.php', 'appointment_scheduled_' . $id);
+                role_notify_vet($pdo, $row['vet_id'] ? (int) $row['vet_id'] : null, 'appointment', 'Appointment scheduled', 'Appointment #' . $id . ' is scheduled.', 'vet/appointments.php', 'appointment_scheduled_' . $id . '_' . date('YmdHis'));
+                $groomerRecipients = $pdo->prepare(
+                    "SELECT DISTINCT u.user_id
+                     FROM AppointmentServices aps
+                     JOIN Services s ON s.service_id = aps.service_id
+                     JOIN Groomers g ON g.groomer_id = aps.groomer_id
+                     JOIN Users u ON u.user_id = g.user_id AND u.status = 'active'
+                     WHERE aps.appointment_id = ?
+                       AND s.service_category = 'Grooming & Hygiene'
+                       AND aps.groomer_id IS NOT NULL"
+                );
+                $groomerRecipients->execute([$id]);
+                notification_send_users(
+                    $pdo,
+                    array_map('intval', $groomerRecipients->fetchAll(PDO::FETCH_COLUMN)),
+                    'appointment',
+                    'Grooming appointment approved',
+                    'Appointment #' . $id . ' is scheduled for ' . date('M j, Y g:i A', strtotime((string) $row['appointment_date'])) . '.',
+                    'staff/groomer/groomer_dashboard.php',
+                    'appointment_grooming_scheduled_' . $id . '_' . date('YmdHis')
+                );
                 role_notify_role($pdo, 'admin', 'appointment', 'Appointment approved', 'Appointment #' . $id . ' has been approved.', 'admin/appointments.php', 'appointment_approved_admin_' . $id);
                 if (!empty($row['vet_id'])) {
                     staff_notify_vet_daily_limit($pdo, (int) $row['vet_id'], (string) $row['appointment_date']);
@@ -897,7 +917,8 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                    FROM AppointmentServices aps JOIN Services s ON s.service_id = aps.service_id
                   WHERE aps.appointment_id = a.appointment_id) AS services
          $from %s
-         ORDER BY a.appointment_date $direction, a.appointment_id $direction
+         ORDER BY " . appointment_priority_case('a') . ",
+                  a.appointment_date $direction, a.appointment_id $direction
          LIMIT $perPage OFFSET %d";
     $groomingStatement = $pdo->prepare(sprintf($appointmentSelect, $groomingWhere, $groomingOffset));
     $groomingStatement->execute($params);

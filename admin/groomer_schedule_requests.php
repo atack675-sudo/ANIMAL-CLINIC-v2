@@ -174,6 +174,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                              JOIN AppointmentServices aps ON aps.appointment_id = a.appointment_id
                              JOIN Services s ON s.service_id = aps.service_id
                              WHERE aps.groomer_id = ? AND s.service_category = 'Grooming & Hygiene'
+                               AND a.archived_at IS NULL
                                AND a.status IN ($statusPlaceholders) AND a.appointment_date >= NOW()
                              ORDER BY a.appointment_date FOR UPDATE"
                         );
@@ -274,6 +275,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                              JOIN AppointmentServices aps ON aps.appointment_id = a.appointment_id
                              JOIN Services s ON s.service_id = aps.service_id
                              WHERE aps.groomer_id = ? AND s.service_category = 'Grooming & Hygiene'
+                               AND a.archived_at IS NULL
                                AND DATE(a.appointment_date) BETWEEN ? AND ?
                                AND a.status IN ($statusPlaceholders)
                              ORDER BY a.appointment_date LIMIT 1 FOR UPDATE"

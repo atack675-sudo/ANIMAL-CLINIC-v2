@@ -96,9 +96,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
       <img class="pets" src="assets/images/pet.png" alt="A happy dog and cat">
     </section>
     <section class="actions" aria-labelledby="change-password-title">
-      <a class="back" href="logout.php?session_context=<?= e($sessionContext) ?>" aria-label="Log out and return to sign in">
-        <span class="back-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></span>
-      </a>
+      <form class="logout-back-form" method="post" action="logout.php?session_context=<?= e($sessionContext) ?>">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+        <button class="back" type="submit" aria-label="Log out and return to sign in">
+          <span class="back-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></span>
+        </button>
+      </form>
       <div class="brand"><img src="assets/images/Animal%20Clinic%20Heart%20Emblem%20Transparent.png" alt="Animal Clinic logo"></div>
       <h2 id="change-password-title">Set a New Password</h2>
       <p class="subtitle">Your administrator issued a temporary password. Choose a new password to continue.</p>

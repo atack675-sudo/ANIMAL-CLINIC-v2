@@ -177,6 +177,19 @@ body.role-app.vet .nav-item:first-child svg path {
   stroke: none;
 }
 
+body.role-app .logout-form {
+  margin: 0;
+}
+
+body.role-app .logout-form .nav-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 body.role-app.vet .vet-pet-cell {
   min-width: 150px;
   white-space: nowrap;
