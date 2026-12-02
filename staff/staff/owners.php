@@ -27,6 +27,13 @@ role_render('staff', ['owners'], 'Clients & Pets', 'Manage pet owners and their 
         'SELECT o.*, COUNT(p.pet_id) AS pet_count
          FROM PetOwners o
          LEFT JOIN Pets p ON p.owner_id = o.owner_id
+         WHERE NOT EXISTS (
+             SELECT 1
+             FROM Users u
+             WHERE u.owner_id = o.owner_id
+               AND u.`role` = \'client\'
+               AND (u.status <> \'active\' OR u.archived_at IS NOT NULL)
+         )
          GROUP BY o.owner_id
          ORDER BY o.full_name'
     )->fetchAll();

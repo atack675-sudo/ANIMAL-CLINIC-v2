@@ -277,6 +277,7 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
       .groomer-pet-thumb{width:38px;height:38px;margin-right:8px;display:inline-block;vertical-align:middle;object-fit:cover;border:1px solid #d7e8f5;border-radius:50%}
       .groomer-pet-copy{max-width:calc(100% - 54px);display:inline-block;vertical-align:middle;white-space:normal}
       .groomer-pet-copy small{display:block;opacity:.75}
+      .grooming-appointments-table .groomer-pickup-time{display:block;margin-top:4px;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
       .groomer-roster-form{max-width:760px;display:grid;grid-template-columns:minmax(180px,1fr) auto;align-items:end;gap:12px}
       .groomer-roster-list{margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px;list-style:none}
       .groomer-roster-list li{padding:6px 10px;color:#315d7c;background:#eef6fc;border:1px solid #d7e8f5;border-radius:8px;font-size:.82rem}
@@ -398,7 +399,7 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
           <span class="table-search-count" data-table-search-count aria-live="polite"></span>
         </div>
         <div class="table-wrap data-table-card">
-          <table class="records-table">
+          <table class="records-table grooming-appointments-table">
             <thead><tr><th>Date &amp; time</th><th>Pet</th><th>Owner</th><th>Services</th><th>Groomer</th><th>Status</th><th>Pickup</th></tr></thead>
             <tbody>
               <?php foreach ($appointments as $appointment): ?>
@@ -437,10 +438,10 @@ role_render('staff', $groomerMenuActive, $pageTitle, $pageSubtitle, function (ar
                   <td data-label="Pickup">
                     <?php if ($pickedUp): ?>
                       <span class="status complete">Picked up</span>
-                      <small><?= e(date('M j, g:i A', strtotime((string) $appointment['picked_up_at']))) ?></small>
+                      <small class="groomer-pickup-time"><?= e(date('M j, Y · g:i A', strtotime((string) $appointment['picked_up_at']))) ?></small>
                     <?php elseif ($pickupReady): ?>
                       <span class="status pickup-ready-status">Ready for pickup</span>
-                      <small><?= e(date('M j, g:i A', strtotime((string) $appointment['pickup_ready_at']))) ?></small>
+                      <small class="groomer-pickup-time"><?= e(date('M j, Y · g:i A', strtotime((string) $appointment['pickup_ready_at']))) ?></small>
                     <?php elseif ($canMarkReady): ?>
                       <form method="post">
                         <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">

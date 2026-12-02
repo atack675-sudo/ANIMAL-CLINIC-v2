@@ -94,7 +94,7 @@ $listError = '';
 try {
     $pdo = db();
     $statement = $pdo->prepare(
-        'SELECT inventory_id, item_name, category, quantity, unit_price, expiration_date
+        'SELECT inventory_id, item_name, category, quantity, minimum_stock, unit_price, expiration_date
          FROM Inventory
          ORDER BY quantity ASC, expiration_date ASC, item_name ASC'
     );
@@ -114,14 +114,14 @@ foreach ($items as $index => $item) {
     $isExpired = $exp && $exp < $today;
     $isExpiring = $exp && !$isExpired && $exp <= $soon;
     $isOut = $quantity <= 0;
-    $isLow = $quantity <= 5;
+    $isLow = $quantity > 0 && $quantity <= (int) $item['minimum_stock'];
 
     $flags = [];
     if ($isLow) { $flags[] = 'low'; }
     if ($isOut) { $flags[] = 'out'; }
     if ($isExpiring) { $flags[] = 'expiring'; }
     if ($isExpired) { $flags[] = 'expired'; }
-    if (!$isLow && !$isExpiring && !$isExpired) { $flags[] = 'in_stock'; }
+    if (!$isLow && !$isOut && !$isExpiring && !$isExpired) { $flags[] = 'in_stock'; }
 
     if ($isExpired) {
         $label = 'Expired'; $class = 'expired';
@@ -256,7 +256,7 @@ $pageTitle = 'Inventory';
     #inventory-filters{margin:0;border-radius:0!important}
     .inventory-register-toolbar label{min-width:0;flex:1 1 220px}
     .inventory-table-scroll{height:360px;overflow:auto;border:1px solid #cbdfee;border-radius:12px}
-    #inventory-view-register .inventory-table-scroll{height:360px;min-height:0;margin:0;border-radius:0!important}
+    #inventory-view-register .inventory-table-scroll{height:360px;min-height:0;max-height:360px;margin:0;overflow-x:auto;overflow-y:auto;border-radius:0!important}
     #inventory-view-register .inventory-table-scroll .records-table thead th:first-child,
     #inventory-view-register .inventory-table-scroll .records-table thead th:last-child{border-radius:0!important}
     .inventory-table-scroll .records-table{min-width:1080px}
@@ -382,7 +382,7 @@ $pageTitle = 'Inventory';
         <section class="inventory-overview-shell" aria-label="Inventory summaries and register">
           <section class="stat-grid" aria-label="Inventory summaries">
             <article class="stat-card" style="--accent:#0284c7"><span class="stat-label">Inventory Items</span><strong class="stat-value"><?= number_format($counts['total']) ?></strong></article>
-            <article class="stat-card" style="--accent:#b67815"><span class="stat-label">Low Stock (5 or fewer)</span><strong class="stat-value"><?= number_format($counts['low']) ?></strong></article>
+            <article class="stat-card" style="--accent:#b67815"><span class="stat-label">Low Stock</span><strong class="stat-value"><?= number_format($counts['low']) ?></strong></article>
             <article class="stat-card" style="--accent:#e07a2f"><span class="stat-label">Expiring in 30 Days</span><strong class="stat-value"><?= number_format($counts['expiring']) ?></strong></article>
             <article class="stat-card" style="--accent:#c4453d"><span class="stat-label">Expired</span><strong class="stat-value"><?= number_format($counts['expired']) ?></strong></article>
           </section>

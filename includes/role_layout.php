@@ -151,8 +151,6 @@ function role_render(string $role, array $active, string $title, string $subtitl
             ['dashboard', 'Dashboard', $staffPagePrefix . 'staff_dashboard.php'],
             ['appointments', 'Appointments', $staffPagePrefix . 'appointments.php'],
             ['schedules', 'Vet Schedules', $staffPagePrefix . 'schedules.php'],
-            ['queue', 'Patient Queue', $staffPagePrefix . 'queue.php'],
-            ['grooming', 'Grooming', $groomerPagePrefix . 'groomer_dashboard.php'],
             ['owners', 'Clients & Pets', $staffPagePrefix . 'owners.php'],
             ['services', 'Services', $staffPagePrefix . 'services.php'],
             ['billing', 'Billing', $staffPagePrefix . 'billing.php'],
@@ -186,15 +184,6 @@ function role_render(string $role, array $active, string $title, string $subtitl
         $staffPosition = $staffRoleStatement->fetchColumn();
         if (is_string($staffPosition) && strcasecmp(trim($staffPosition), 'Groomer') === 0) {
             $staffPosition = 'Groomer';
-        }
-        if ($staffPosition !== 'Groomer') {
-            foreach ($menus['staff'] as &$menuItem) {
-                if ($menuItem[0] === 'grooming') {
-                    $menuItem[2] .= '?session_context=staff';
-                    break;
-                }
-            }
-            unset($menuItem);
         }
     }
     $notificationError = '';

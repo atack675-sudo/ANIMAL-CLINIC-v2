@@ -8,6 +8,7 @@ PHP/MySQL animal clinic management system.
 2. Import `database/animal_clinic.sql` in phpMyAdmin.
    For an existing database, apply `database/migrations/001_appointment_payment_preferences.sql` once instead.
    Existing installations should also apply `database/migrations/011_temporary_password_reset.sql` and `database/migrations/012_password_recovery_requests.sql` once for administrator-reviewed password recovery.
+   Apply `database/migrations/015_inventory_stock_alert_notifications.sql` once to an existing installation to enable low- and out-of-stock admin alerts, including alerts for items already in either state.
 3. Configure the local MySQL credentials in `includes/database.php`.
 4. Open `/ANIMAL-CLINIC/login.php`.
 5. Use `animalclinic@gmail.com` and the configured password, or run

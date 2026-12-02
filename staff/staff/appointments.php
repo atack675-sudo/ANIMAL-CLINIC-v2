@@ -93,6 +93,7 @@ function staff_ap_date($value): ?DateTimeImmutable
 
 function staff_appointment_filters(array $query): array
 {
+    $rescheduleOnly = is_string($query['reschedule'] ?? null) && $query['reschedule'] === '1';
     $statusRaw = $query['status'] ?? '';
     $status = is_string($statusRaw) && in_array($statusRaw, STAFF_AP_STATUSES, true)
         ? $statusRaw
@@ -123,6 +124,9 @@ function staff_appointment_filters(array $query): array
             $params[] = $status;
         }
     }
+    if ($rescheduleOnly) {
+        $where .= " AND a.status = 'Pending' AND a.is_reschedule_request = 1";
+    }
     if ($vet === 'none') {
         $where .= ' AND a.vet_id IS NULL';
     } elseif ($vet !== '') {
@@ -150,7 +154,7 @@ function staff_appointment_filters(array $query): array
         array_push($params, ltrim($q, '#'), $like, $like, $like, $like, $like);
     }
 
-    return compact('status', 'dateFilter', 'q', 'sort', 'appointmentId', 'vet', 'where', 'params');
+    return compact('status', 'dateFilter', 'q', 'sort', 'appointmentId', 'vet', 'rescheduleOnly', 'where', 'params');
 }
 
 function staff_assert_appointment_available(PDO $pdo, array $appointment): void
@@ -831,6 +835,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     $sort = $filters['sort'];
     $appointmentId = $filters['appointmentId'];
     $vetFilter = $filters['vet'];
+    $rescheduleOnly = $filters['rescheduleOnly'];
     $where = $filters['where'];
     $params = $filters['params'];
     $groomingPage = max(1, (int) ($_GET['grooming_page'] ?? 1));
@@ -873,7 +878,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     $total = $groomingTotal + $vetTotal;
     $direction = $sort === 'oldest' ? 'ASC' : 'DESC';
 
-    $appointmentSelect = "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.pickup_ready_at, a.picked_up_at, a.grooming_completed_at, a.payment_timing_preference,
+    $appointmentSelect = "SELECT a.appointment_id, a.appointment_date, a.duration_minutes, a.status, a.is_reschedule_request, a.pickup_ready_at, a.picked_up_at, a.grooming_completed_at, a.payment_timing_preference,
                 a.preferred_payment_method, p.pet_id, p.pet_name, o.full_name AS owner_name, v.full_name AS vet_name,
                 IF(p.photo_data IS NULL, NULL, COALESCE(UNIX_TIMESTAMP(p.photo_updated_at), 1)) AS photo_ver,
                 EXISTS(
@@ -911,6 +916,10 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         }
     }
     $allCount = array_sum($counts);
+    $rescheduleCount = (int) $pdo->query(
+        "SELECT COUNT(*) FROM Appointments
+         WHERE status = 'Pending' AND is_reschedule_request = 1"
+    )->fetchColumn();
     $todayCount = (int) $pdo->query(
         "SELECT COUNT(*) FROM Appointments
          WHERE appointment_date >= CURRENT_DATE AND appointment_date < DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)
@@ -928,15 +937,16 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
     ], $vets);
 
     // ---- URL builder that keeps the current filters ----
-    $url = function (array $override = []) use ($q, $status, $dateFilter, $sort, $appointmentId, $vetFilter, $groomingPage, $vetPage): string {
+    $url = function (array $override = []) use ($q, $status, $dateFilter, $sort, $appointmentId, $vetFilter, $rescheduleOnly, $groomingPage, $vetPage): string {
         $p = array_merge(['q' => $q, 'status' => $status, 'vet' => $vetFilter, 'date' => $dateFilter, 'sort' => $sort === 'oldest' ? 'oldest' : '',
+            'reschedule' => $rescheduleOnly ? '1' : '',
             'appointment_id' => $appointmentId ?: '',
             'grooming_page' => $groomingPage > 1 ? $groomingPage : '',
             'vet_page' => $vetPage > 1 ? $vetPage : ''], $override);
         $p = array_filter($p, static function ($v) { return $v !== '' && $v !== null; });
         return 'appointments.php' . ($p ? '?' . http_build_query($p) : '');
     };
-    $hasFilters = $q !== '' || $status !== '' || $vetFilter !== '' || $dateFilter !== '' || $appointmentId > 0 || $sort === 'oldest';
+    $hasFilters = $q !== '' || $status !== '' || $vetFilter !== '' || $dateFilter !== '' || $appointmentId > 0 || $sort === 'oldest' || $rescheduleOnly;
     ?>
     <?php if ($error): ?><div class="notice error" role="alert"><?= e($error) ?></div><?php endif; ?>
     <?php if ($success): ?><div class="notice success ok" role="status"><?= e($success) ?></div><?php endif; ?>
@@ -963,20 +973,25 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
             ['label' => 'Today', 'status' => '', 'date' => 'today', 'count' => $todayCount],
             ['label' => 'Upcoming', 'status' => '', 'date' => 'upcoming', 'count' => $upcomingCount],
             ['label' => 'Pending', 'status' => 'Pending', 'date' => '', 'count' => $counts['Pending']],
+            ['label' => 'Reschedule requests', 'status' => '', 'date' => '', 'reschedule' => true, 'count' => $rescheduleCount],
             ['label' => 'In clinic', 'status' => 'in-clinic', 'date' => '', 'count' => $counts['Waiting'] + $counts['Check-in'] + $counts['In Consultation']],
             ['label' => 'Completed', 'status' => 'Complete', 'date' => '', 'count' => $counts['Complete']],
             ['label' => 'Cancelled', 'status' => 'Cancelled', 'date' => '', 'count' => $counts['Cancelled']],
             ['label' => 'No Show', 'status' => 'No Show', 'date' => '', 'count' => $counts['No Show']],
         ];
         foreach ($statusTabs as $tab):
-            $activeTab = $status === $tab['status'] && $dateFilter === $tab['date'];
+            $tabIsReschedule = !empty($tab['reschedule']);
+            $activeTab = $tabIsReschedule
+                ? $rescheduleOnly
+                : (!$rescheduleOnly && $status === $tab['status'] && $dateFilter === $tab['date']);
         ?>
-          <button type="button" class="ap-tab<?= $activeTab ? ' is-active' : '' ?><?= $tab['status'] === 'Pending' && $tab['count'] > 0 ? ' needs-action' : '' ?>" data-status="<?= e($tab['status']) ?>" data-date="<?= e($tab['date']) ?>" role="tab" aria-selected="<?= $activeTab ? 'true' : 'false' ?>"><?= e($tab['label']) ?><span class="ap-tab-n"><?= (int) $tab['count'] ?></span></button>
+          <button type="button" class="ap-tab<?= $activeTab ? ' is-active' : '' ?><?= in_array($tab['label'], ['Pending', 'Reschedule requests'], true) && $tab['count'] > 0 ? ' needs-action' : '' ?>" data-status="<?= e($tab['status']) ?>" data-date="<?= e($tab['date']) ?>" data-reschedule="<?= $tabIsReschedule ? '1' : '0' ?>" role="tab" aria-selected="<?= $activeTab ? 'true' : 'false' ?>"><?= e($tab['label']) ?><span class="ap-tab-n"><?= (int) $tab['count'] ?></span></button>
         <?php endforeach; ?>
       </div>
 
       <form class="ap-filters" id="ap-filters" method="get" action="appointments.php" role="search">
         <input type="hidden" name="status" value="<?= e($status) ?>">
+        <input type="hidden" name="reschedule" value="<?= $rescheduleOnly ? '1' : '' ?>">
         <?php if ($appointmentId > 0): ?><input type="hidden" name="appointment_id" value="<?= $appointmentId ?>"><?php endif; ?>
         <label class="ap-field ap-search">Search
           <input type="search" name="q" value="<?= e($q) ?>" placeholder="Pet, owner, vet, groomer, service or #ID" autocomplete="off" maxlength="80">
@@ -1068,6 +1083,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   $canApprove = $r['status'] === 'Pending';
                   $canReject = $canApprove;
                   $canCancel = in_array($r['status'], ['Pending', 'Scheduled', 'Check-in'], true);
+                  $isRescheduleRequest = (int) $r['is_reschedule_request'] === 1 && $r['status'] === 'Pending';
                   $appointmentTimeReached = $ts !== false && $ts <= time();
                   $canStartConsultation = $appointmentTimeReached
                       && in_array($r['status'], ['Check-in', 'Waiting'], true)
@@ -1098,7 +1114,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                       : '';
               ?>
                 <tr class="ap-detail-row" tabindex="0" aria-label="Open appointment #<?= (int) $r['appointment_id'] ?> details"
-                    data-status="<?= e($visibleStatus) ?>"
+                  data-status="<?= e($isRescheduleRequest ? 'Pending' : $visibleStatus) ?>"
                     data-detail-id="<?= (int) $r['appointment_id'] ?>"
                     data-detail-date="<?= e($detailWhen) ?>"
                     data-detail-action-when="<?= e(date('D, M j, Y · g:i A', $ts)) ?>"
@@ -1109,7 +1125,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                     data-detail-provider="<?= e($providerName) ?>"
                     data-detail-services="<?= e(json_encode(array_values($serviceList), $jsonFlags)) ?>"
                     data-detail-payment="<?= e($paymentSummary) ?>"
-                    data-detail-status="<?= e($visibleStatus) ?>"
+                    data-detail-status="<?= e($isRescheduleRequest ? 'Reschedule request' : $visibleStatus) ?>"
                     data-detail-status-class="<?= e($statusClass) ?>"
                     data-detail-pickup-confirmed="<?= e($pickupConfirmed) ?>"
                     data-detail-can-approve="<?= $canApprove ? '1' : '0' ?>"
@@ -1129,7 +1145,9 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
                   </td>
                   <td data-label="Owner"><?= e($r['owner_name']) ?></td>
                   <td data-label="Status">
-                    <?php if (!empty($r['picked_up_at'])): ?>
+                    <?php if ($isRescheduleRequest): ?>
+                      <span class="status pending">Reschedule request</span>
+                    <?php elseif (!empty($r['picked_up_at'])): ?>
                       <span class="status complete">Picked up</span>
                       <small class="ap-muted ap-pickup-time">
                         Confirmed <time datetime="<?= e(date('c', strtotime((string) $r['picked_up_at']))) ?>"><?= e($pickupConfirmed) ?></time>
@@ -1745,7 +1763,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
 
       function filterParams(includeListOnly) {
         var params = new URLSearchParams();
-        ['q', 'status', 'vet'].forEach(function (name) {
+        ['q', 'status', 'vet', 'reschedule'].forEach(function (name) {
           var value = form.elements[name].value;
           if (value) params.set(name, value);
         });
@@ -1765,7 +1783,11 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
       }
       function syncChrome() {
         Array.prototype.forEach.call(document.querySelectorAll('.ap-tab'), function (tab) {
-          var active = tab.dataset.status === statusInput.value && tab.dataset.date === form.elements['date'].value;
+          var active = tab.dataset.reschedule === '1'
+            ? form.elements['reschedule'].value === '1'
+            : form.elements['reschedule'].value !== '1'
+              && tab.dataset.status === statusInput.value
+              && tab.dataset.date === form.elements['date'].value;
           tab.classList.toggle('is-active', active);
           tab.setAttribute('aria-selected', active ? 'true' : 'false');
         });
@@ -2096,6 +2118,7 @@ role_render('staff', ['appointments'], 'Appointments', 'Approve, monitor and can
         tab.addEventListener('click', function () {
           statusInput.value = tab.dataset.status;
           form.elements['date'].value = tab.dataset.date;
+          form.elements['reschedule'].value = tab.dataset.reschedule;
           refresh();
         });
       });

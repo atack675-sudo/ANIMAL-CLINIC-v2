@@ -174,7 +174,7 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             $clientNoShowMessage = 'Your appointment was cancelled.';
         } else {
             $serviceStatement = $pdo->prepare(
-                'SELECT aps.service_id, aps.charged_price, s.service_category, s.duration_minutes, s.is_active
+                'SELECT aps.service_id, aps.groomer_id, aps.charged_price, s.service_category, s.duration_minutes, s.is_active
                  FROM AppointmentServices aps
                  JOIN Services s ON s.service_id = aps.service_id
                  WHERE aps.appointment_id = ?
@@ -199,6 +199,23 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             if (!$hasVeterinaryServices && !$hasGroomingServices) {
                 throw new InvalidArgumentException('This appointment has no valid services for online rescheduling.');
             }
+            $requestedServiceType = posted_string('reschedule_service_type');
+            if (!in_array($requestedServiceType, ['veterinary', 'grooming'], true)
+                || ($requestedServiceType === 'veterinary' && !$hasVeterinaryServices)
+                || ($requestedServiceType === 'grooming' && !$hasGroomingServices)) {
+                throw new InvalidArgumentException('Choose a service type included in this missed appointment.');
+            }
+            if ($hasVeterinaryServices && $hasGroomingServices) {
+                $appointmentServiceType = $appointment['vet_id'] === null ? 'grooming' : 'veterinary';
+                if ($requestedServiceType !== $appointmentServiceType) {
+                    throw new InvalidArgumentException('Choose the appointment type assigned to this missed visit.');
+                }
+            }
+            $remainingServices = $requestedServiceType === 'veterinary'
+                ? $groomingServices
+                : $veterinaryServices;
+            $hasVeterinaryServices = $requestedServiceType === 'veterinary';
+            $hasGroomingServices = $requestedServiceType === 'grooming';
 
             $visitAt = null;
             $vetId = null;
@@ -241,29 +258,75 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                     throw new InvalidArgumentException('The grooming appointment duration is invalid.');
                 }
             }
-            if ($hasVeterinaryServices && $hasGroomingServices
-                && $visitAt instanceof DateTimeImmutable
-                && $groomingVisitAt instanceof DateTimeImmutable
-                && $visitAt->format('Y-m-d') === $groomingVisitAt->format('Y-m-d')
-                && (((int) $visitAt->format('G') < 12) === ((int) $groomingVisitAt->format('G') < 12))) {
-                throw new InvalidArgumentException('Choose veterinary and grooming times in opposite halves of the day when booking both on the same date.');
-            }
-
             $previousDate = (string) $appointment['appointment_date'];
             $previousVetId = $appointment['vet_id'] === null ? null : (int) $appointment['vet_id'];
-            if ($hasVeterinaryServices && $hasGroomingServices) {
-                $groomingServiceIds = array_map(static function (array $service): int {
+            $remainingAppointmentId = null;
+            if ($remainingServices) {
+                $remainingDuration = array_sum(array_map(static function (array $service): int {
+                    return (int) $service['duration_minutes'];
+                }, $remainingServices));
+                if ($remainingDuration < 1 || $remainingDuration > 65535) {
+                    throw new InvalidArgumentException('The remaining appointment duration is invalid.');
+                }
+                $remainingIsVeterinary = $requestedServiceType === 'grooming';
+                $remainingVetId = $remainingIsVeterinary ? $previousVetId : null;
+                $insertRemaining = $pdo->prepare(
+                    "INSERT INTO Appointments
+                        (pet_id, vet_id, appointment_date, duration_minutes, status, client_notes,
+                         payment_timing_preference, preferred_payment_method)
+                     VALUES (?, ?, ?, ?, 'No Show', ?, ?, ?)"
+                );
+                $insertRemaining->execute([
+                    (int) $appointment['pet_id'],
+                    $remainingVetId,
+                    $previousDate,
+                    $remainingDuration,
+                    $appointment['client_notes'],
+                    $appointment['payment_timing_preference'],
+                    $appointment['preferred_payment_method'],
+                ]);
+                $remainingAppointmentId = (int) $pdo->lastInsertId();
+                $insertRemainingService = $pdo->prepare(
+                    'INSERT INTO AppointmentServices (appointment_id, service_id, groomer_id, charged_price)
+                     VALUES (?, ?, ?, ?)'
+                );
+                foreach ($remainingServices as $service) {
+                    $insertRemainingService->execute([
+                        $remainingAppointmentId,
+                        (int) $service['service_id'],
+                        $service['groomer_id'] === null ? null : (int) $service['groomer_id'],
+                        (float) $service['charged_price'],
+                    ]);
+                }
+                $remainingServiceIds = array_map(static function (array $service): int {
                     return (int) $service['service_id'];
-                }, $groomingServices);
-                $placeholders = implode(',', array_fill(0, count($groomingServiceIds), '?'));
-                $deleteGroomingServices = $pdo->prepare(
+                }, $remainingServices);
+                $placeholders = implode(',', array_fill(0, count($remainingServiceIds), '?'));
+                $deleteRemainingServices = $pdo->prepare(
                     "DELETE FROM AppointmentServices
                      WHERE appointment_id = ? AND service_id IN ($placeholders)"
                 );
-                $deleteGroomingServices->execute(array_merge([(int) $id], $groomingServiceIds));
-                if ($deleteGroomingServices->rowCount() !== count($groomingServices)) {
+                $deleteRemainingServices->execute(array_merge([(int) $id], $remainingServiceIds));
+                if ($deleteRemainingServices->rowCount() !== count($remainingServices)) {
                     throw new InvalidArgumentException('The appointment services changed. Refresh and try again.');
                 }
+                appointment_record_status_history(
+                    $pdo,
+                    $remainingAppointmentId,
+                    null,
+                    'No Show',
+                    (int) $c['userId'],
+                    'Unselected service type retained separately from No Show appointment #' . (int) $id . '.'
+                );
+                audit_log_record(
+                    $pdo,
+                    (int) $c['userId'],
+                    'appointment.no_show_services_split',
+                    'appointment',
+                    $remainingAppointmentId,
+                    'Remaining services retained as No Show appointment #' . $remainingAppointmentId
+                        . ' after reschedule request from appointment #' . (int) $id . '.'
+                );
             }
 
             if ($hasVeterinaryServices && $visitAt instanceof DateTimeImmutable && $vetId !== null) {
@@ -278,9 +341,10 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                 );
 
                 $newDate = $visitAt->format('Y-m-d H:i:s');
-                $reason = $hasGroomingServices
-                    ? 'Veterinary services rescheduled after No Show; grooming services split into a separate request.'
-                    : 'Client requested reschedule after No Show.';
+                $reason = 'Client requested veterinary reschedule after No Show.'
+                    . ($remainingAppointmentId !== null
+                        ? ' Grooming services remain as No Show appointment #' . $remainingAppointmentId . '.'
+                        : '');
                 $updateVeterinary = $pdo->prepare(
                     "UPDATE Appointments
                      SET appointment_date = ?, vet_id = ?, duration_minutes = ?, status = 'Pending',
@@ -318,51 +382,21 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             $groomingAppointmentId = null;
             if ($hasGroomingServices && $groomingVisitAt instanceof DateTimeImmutable && $groomerId !== null) {
                 $groomingDate = $groomingVisitAt->format('Y-m-d H:i:s');
-                if ($hasVeterinaryServices) {
-                    $insertGroomingAppointment = $pdo->prepare(
-                        "INSERT INTO Appointments
-                            (pet_id, vet_id, appointment_date, duration_minutes, status, client_notes,
-                             payment_timing_preference, preferred_payment_method, is_reschedule_request)
-                         VALUES (?, NULL, ?, ?, 'Pending', ?, ?, ?, 1)"
-                    );
-                    $insertGroomingAppointment->execute([
-                        (int) $appointment['pet_id'],
-                        $groomingDate,
-                        $groomingDuration,
-                        $appointment['client_notes'],
-                        $appointment['payment_timing_preference'],
-                        $appointment['preferred_payment_method'],
-                    ]);
-                    $groomingAppointmentId = (int) $pdo->lastInsertId();
-                    $insertGroomingService = $pdo->prepare(
-                        'INSERT INTO AppointmentServices (appointment_id, service_id, groomer_id, charged_price)
-                         VALUES (?, ?, ?, ?)'
-                    );
-                    foreach ($groomingServices as $service) {
-                        $insertGroomingService->execute([
-                            $groomingAppointmentId,
-                            (int) $service['service_id'],
-                            $groomerId,
-                            (float) $service['charged_price'],
-                        ]);
-                    }
-                } else {
-                    $updateGrooming = $pdo->prepare(
-                        "UPDATE Appointments
-                         SET appointment_date = ?, vet_id = NULL, duration_minutes = ?, status = 'Pending',
-                             is_reschedule_request = 1, approved_at = NULL
-                         WHERE appointment_id = ? AND status = 'No Show'"
-                    );
-                    $updateGrooming->execute([$groomingDate, $groomingDuration, (int) $id]);
-                    if ($updateGrooming->rowCount() !== 1) {
-                        throw new InvalidArgumentException('This appointment has already changed. Refresh and try again.');
-                    }
-                    $groomingAppointmentId = (int) $id;
-                    $updateGroomingServices = $pdo->prepare(
-                        'UPDATE AppointmentServices SET groomer_id = ? WHERE appointment_id = ?'
-                    );
-                    $updateGroomingServices->execute([$groomerId, $groomingAppointmentId]);
+                $updateGrooming = $pdo->prepare(
+                    "UPDATE Appointments
+                     SET appointment_date = ?, vet_id = NULL, duration_minutes = ?, status = 'Pending',
+                         is_reschedule_request = 1, approved_at = NULL
+                     WHERE appointment_id = ? AND status = 'No Show'"
+                );
+                $updateGrooming->execute([$groomingDate, $groomingDuration, (int) $id]);
+                if ($updateGrooming->rowCount() !== 1) {
+                    throw new InvalidArgumentException('This appointment has already changed. Refresh and try again.');
                 }
+                $groomingAppointmentId = (int) $id;
+                $updateGroomingServices = $pdo->prepare(
+                    'UPDATE AppointmentServices SET groomer_id = ? WHERE appointment_id = ?'
+                );
+                $updateGroomingServices->execute([$groomerId, $groomingAppointmentId]);
                 appointment_assert_grooming_slot(
                     $pdo,
                     $groomingAppointmentId,
@@ -372,9 +406,10 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                     $groomingVisitAt,
                     $groomingDuration
                 );
-                $groomingReason = $hasVeterinaryServices
-                    ? 'Grooming services split from No Show appointment #' . (int) $id . '.'
-                    : 'Client requested grooming reschedule after No Show.';
+                $groomingReason = 'Client requested grooming reschedule after No Show.'
+                    . ($remainingAppointmentId !== null
+                        ? ' Veterinary services remain as No Show appointment #' . $remainingAppointmentId . '.'
+                        : '');
                 $pdo->prepare(
                     'INSERT INTO AppointmentReschedules
                         (appointment_id, previous_vet_id, previous_date, new_vet_id, new_date, requested_by_user_id, reason)
@@ -416,6 +451,9 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             }
             $notice = $appointment['owner_name'] . ' requested a new time for ' . $appointment['pet_name']
                 . ': ' . implode('; ', $requestedTimes) . '.';
+            if ($remainingAppointmentId !== null) {
+                $notice .= ' The remaining services are still listed as No Show appointment #' . $remainingAppointmentId . '.';
+            }
             $recipients = array_merge(
                 notification_role_users($pdo, 'staff'),
                 notification_role_users($pdo, 'admin')
@@ -424,8 +462,8 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                 $pdo,
                 $recipients,
                 'appointment',
-                $hasVeterinaryServices && $hasGroomingServices
-                    ? 'No Show services split for rescheduling'
+                $remainingAppointmentId !== null
+                    ? 'No Show services separated for rescheduling'
                     : 'No Show reschedule requested',
                 $notice,
                 'staff/staff/appointments.php',
@@ -462,11 +500,12 @@ if (!$c['dbError'] && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
                     throw new RuntimeException('The assigned groomer could not be notified about the reschedule request.');
                 }
             }
-            $clientNoShowMessage = $groomingAppointmentId === null
-                ? 'Your reschedule request was sent to the clinic for approval.'
-                : ($hasVeterinaryServices
-                    ? 'Your veterinary and grooming services were sent as separate reschedule requests for clinic approval.'
-                    : 'Your grooming reschedule request was sent to the clinic for approval.');
+            $requestedServiceLabel = $hasVeterinaryServices ? 'veterinary' : 'grooming';
+            $clientNoShowMessage = 'Your ' . $requestedServiceLabel . ' reschedule request was sent to the clinic for approval.';
+            if ($remainingAppointmentId !== null) {
+                $remainingServiceLabel = $hasVeterinaryServices ? 'grooming' : 'veterinary';
+                $clientNoShowMessage .= ' The ' . $remainingServiceLabel . ' services remain as a separate No Show appointment.';
+            }
         }
 
         $pdo->commit();
@@ -590,9 +629,14 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
       .client-no-show-table{min-width:720px}
       .client-no-show-actions{display:flex;flex-wrap:wrap;gap:7px}
       .client-no-show-actions form{margin:0}
-      body.client-app .client-no-show-dialog{width:min(500px,calc(100vw - 32px));max-width:none;padding:0;overflow:hidden;border:1px solid #9fc5e1;border-radius:17px;box-shadow:0 20px 50px rgba(0,46,74,.25)}
+      body.client-app .client-no-show-dialog{width:min(500px,calc(100vw - 32px));max-width:none;max-height:min(92vh,720px);max-height:min(92dvh,720px);padding:0;overflow:hidden;border:1px solid #9fc5e1;border-radius:17px;box-shadow:0 20px 50px rgba(0,46,74,.25)}
       body.client-app .client-no-show-dialog::backdrop{background:rgba(0,30,55,.55)}
-      .client-no-show-dialog-content{padding:18px;display:grid;gap:13px}
+      body.client-app .client-no-show-dialog>form{max-height:inherit;min-height:0;margin:0;display:flex;flex-direction:column}
+      body.client-app .client-no-show-dialog>form>.panel-header{flex:none}
+      .client-no-show-dialog-content{min-height:0;flex:1 1 auto;padding:18px;display:grid;gap:13px;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:#8fb4cc #edf4f8;scrollbar-width:thin}
+      .client-no-show-dialog-content::-webkit-scrollbar{width:9px}
+      .client-no-show-dialog-content::-webkit-scrollbar-track{background:#edf4f8}
+      .client-no-show-dialog-content::-webkit-scrollbar-thumb{background:#8fb4cc;border:2px solid #edf4f8;border-radius:999px}
       .client-no-show-dialog-content label{display:grid;gap:6px;color:#244661;font-size:.84rem;font-weight:700}
       .client-no-show-dialog-content input,.client-no-show-dialog-content select{width:100%;min-height:42px;padding:9px 11px;color:#092947;background:#fff;border:1px solid #bed4e5;border-radius:8px;font:inherit}
       .reschedule-service-group{display:grid;gap:12px;padding:13px;border:1px solid #d5e4ef;border-radius:10px}
@@ -667,6 +711,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                         <button class="button small" type="button" data-open-client-reschedule
                           data-appointment-id="<?= (int) $appointment['appointment_id'] ?>"
                           data-pet-id="<?= (int) $appointment['pet_id'] ?>"
+                          data-vet-id="<?= (int) ($appointment['vet_id'] ?? 0) ?>"
                           data-veterinary-service-ids="<?= e((string) $appointment['veterinary_service_ids']) ?>"
                           data-grooming-service-ids="<?= e((string) $appointment['grooming_service_ids']) ?>"
                           data-pet-name="<?= e($appointment['pet_name']) ?>">Reschedule</button>
@@ -690,10 +735,11 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
             <div class="panel-header"><h2 id="client-no-show-reschedule-title">Request a new appointment time</h2></div>
             <div class="client-no-show-dialog-content">
               <p>Choose available times for <strong id="client-no-show-pet"></strong>. The clinic will review and approve your request.</p>
-              <p id="client-no-show-split-note" class="reschedule-availability-message" hidden>These services will be sent as separate requests. If you choose the same date, book the veterinary and grooming appointments in opposite halves of the day.</p>
+              <p id="client-no-show-split-note" class="reschedule-availability-message" hidden></p>
               <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
               <input type="hidden" name="appointment_id" id="client-no-show-id">
               <input type="hidden" name="action" value="reschedule_no_show">
+              <input type="hidden" name="reschedule_service_type" id="client-no-show-service-type">
               <input type="hidden" name="appointment_datetime" id="client-no-show-datetime">
               <input type="hidden" name="vet_id" id="client-no-show-vet-id">
               <input type="hidden" name="grooming_datetime" id="client-no-show-grooming-datetime">
@@ -714,7 +760,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                 <p class="reschedule-availability-message" id="client-no-show-availability-message" role="status" aria-live="polite">Checking available dates…</p>
               </section>
               <section class="reschedule-service-group" id="client-no-show-grooming-group" aria-labelledby="client-no-show-grooming-heading" hidden>
-                <h3 id="client-no-show-grooming-heading">Separate grooming appointment</h3>
+                <h3 id="client-no-show-grooming-heading">Grooming appointment</h3>
                 <label for="client-no-show-grooming-date">Available date
                   <select id="client-no-show-grooming-date" disabled><option value="">Choose a month</option></select>
                 </label>
@@ -906,6 +952,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
             var noShowDialog = document.getElementById('client-no-show-reschedule-dialog');
             var noShowSubmit = document.getElementById('client-no-show-submit');
             var noShowSplitNote = document.getElementById('client-no-show-split-note');
+            var noShowServiceTypeInput = document.getElementById('client-no-show-service-type');
             var noShowMonthLabel = document.getElementById('client-no-show-month');
             var noShowPreviousMonth = document.getElementById('client-no-show-prev-month');
             var noShowNextMonth = document.getElementById('client-no-show-next-month');
@@ -964,6 +1011,10 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
               return !!(activeNoShowAppointment && activeNoShowAppointment.serviceIds[group.type].length);
             }
 
+            function groupIsSelected(group) {
+              return groupHasServices(group) && activeNoShowAppointment.selectedType === group.type;
+            }
+
             function resetNoShowGroup(group, message, isError) {
               group.availabilityRequest++;
               group.slotsRequest++;
@@ -982,30 +1033,34 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
             function refreshNoShowSubmit() {
               var veterinary = noShowGroups.veterinary;
               var grooming = noShowGroups.grooming;
-              var veterinaryRequired = groupHasServices(veterinary);
+              var veterinaryRequired = groupIsSelected(veterinary);
               var veterinaryReady = !!(veterinary.dateTimeInput.value && veterinary.providerInput.value);
-              var groomingRequired = groupHasServices(grooming);
+              var groomingRequired = groupIsSelected(grooming);
               var groomingReady = !!(grooming.dateTimeInput.value && grooming.providerInput.value);
-              var sameHalfConflict = false;
-              if (veterinaryRequired && veterinaryReady && groomingRequired && groomingReady) {
-                var vetParts = veterinary.dateTimeInput.value.split('T');
-                var groomingParts = grooming.dateTimeInput.value.split('T');
-                var vetHour = parseInt(vetParts[1].slice(0, 2), 10);
-                var groomingHour = parseInt(groomingParts[1].slice(0, 2), 10);
-                sameHalfConflict = vetParts[0] === groomingParts[0]
-                  && (vetHour < 12) === (groomingHour < 12);
-                if (sameHalfConflict) {
-                  grooming.message.textContent = 'Choose a grooming time in the opposite half of the day from the veterinary appointment.';
-                  grooming.message.classList.add('error');
-                } else if (grooming.message.textContent.indexOf('Choose a grooming time in the opposite half') === 0) {
-                  grooming.message.textContent = 'Available grooming time selected.';
-                  grooming.message.classList.remove('error');
-                }
-              }
-              noShowSubmit.disabled = (!veterinaryRequired && !groomingRequired)
+              noShowSubmit.disabled = !activeNoShowAppointment.selectedType
+                || (!veterinaryRequired && !groomingRequired)
                 || (veterinaryRequired && !veterinaryReady)
-                || (groomingRequired && !groomingReady)
-                || sameHalfConflict;
+                || (groomingRequired && !groomingReady);
+            }
+
+            function selectNoShowServiceType(type) {
+              var group = noShowGroups[type];
+              if (!activeNoShowAppointment || !group || !groupHasServices(group)) return;
+              activeNoShowAppointment.selectedType = type;
+              noShowServiceTypeInput.value = type;
+              Object.keys(noShowGroups).forEach(function (key) {
+                var currentGroup = noShowGroups[key];
+                var selected = currentGroup === group;
+                currentGroup.section.hidden = !selected;
+                currentGroup.dateSelect.required = selected;
+                currentGroup.timeSelect.required = selected;
+                if (!selected) {
+                  resetNoShowGroup(currentGroup, 'Choose this appointment type to load its availability.');
+                }
+              });
+              updateNoShowMonthControls();
+              loadNoShowAvailableDatesForGroup(group);
+              refreshNoShowSubmit();
             }
 
             async function noShowAvailabilityJson(values) {
@@ -1030,7 +1085,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
 
             async function loadNoShowAvailableDatesForGroup(group) {
               var appointment = activeNoShowAppointment;
-              if (!appointment || !groupHasServices(group)) return;
+              if (!appointment || !groupIsSelected(group)) return;
               var request = ++group.availabilityRequest;
               group.slotsRequest++;
               group.previewRequest++;
@@ -1085,14 +1140,14 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
 
             async function loadNoShowAvailableDates() {
               updateNoShowMonthControls();
-              return Promise.all(Object.keys(noShowGroups).map(function (key) {
-                return loadNoShowAvailableDatesForGroup(noShowGroups[key]);
-              }));
+              var selectedType = activeNoShowAppointment && activeNoShowAppointment.selectedType;
+              if (selectedType) return loadNoShowAvailableDatesForGroup(noShowGroups[selectedType]);
+              refreshNoShowSubmit();
             }
 
             async function loadNoShowAvailableTimes(group, date) {
               var appointment = activeNoShowAppointment;
-              if (!appointment || !date) return;
+              if (!appointment || !groupIsSelected(group) || !date) return;
               var request = ++group.slotsRequest;
               group.previewRequest++;
               group.dateTimeInput.value = '';
@@ -1136,6 +1191,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
 
             async function selectNoShowAvailableTime(group) {
               var appointment = activeNoShowAppointment;
+              if (!appointment || !groupIsSelected(group)) return;
               var date = group.dateSelect.value;
               var time = group.timeSelect.value;
               var request = ++group.previewRequest;
@@ -1197,7 +1253,6 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                 selectNoShowAvailableTime(group);
               });
             });
-
             noShowDialog.querySelector('form').addEventListener('submit', function (event) {
               refreshNoShowSubmit();
               if (noShowSubmit.disabled) event.preventDefault();
@@ -1208,6 +1263,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                 activeNoShowAppointment = {
                   id: button.dataset.appointmentId,
                   petId: button.dataset.petId,
+                  selectedType: '',
                   serviceIds: {
                     veterinary: (button.dataset.veterinaryServiceIds || '').split(',').filter(function (serviceId) {
                       return /^\d+$/.test(serviceId);
@@ -1221,16 +1277,29 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                 document.getElementById('client-no-show-pet').textContent = button.dataset.petName;
                 var hasVeterinaryServices = !!activeNoShowAppointment.serviceIds.veterinary.length;
                 var hasGroomingServices = !!activeNoShowAppointment.serviceIds.grooming.length;
-                noShowGroups.veterinary.section.hidden = !hasVeterinaryServices;
-                noShowGroups.grooming.section.hidden = !hasGroomingServices;
-                noShowGroups.veterinary.dateSelect.required = hasVeterinaryServices;
-                noShowGroups.veterinary.timeSelect.required = hasVeterinaryServices;
-                noShowGroups.grooming.dateSelect.required = hasGroomingServices;
-                noShowGroups.grooming.timeSelect.required = hasGroomingServices;
-                noShowSplitNote.hidden = !(hasVeterinaryServices && hasGroomingServices);
-                document.getElementById('client-no-show-grooming-heading').textContent = hasVeterinaryServices
-                  ? 'Separate grooming appointment'
-                  : 'Grooming appointment';
+                var hasMixedServices = hasVeterinaryServices && hasGroomingServices;
+                activeNoShowAppointment.selectedType = hasMixedServices
+                  ? (Number(button.dataset.vetId) > 0 ? 'veterinary' : 'grooming')
+                  : (hasVeterinaryServices ? 'veterinary' : (hasGroomingServices ? 'grooming' : ''));
+                noShowServiceTypeInput.value = activeNoShowAppointment.selectedType;
+                noShowGroups.veterinary.section.hidden = true;
+                noShowGroups.grooming.section.hidden = true;
+                noShowGroups.veterinary.dateSelect.required = false;
+                noShowGroups.veterinary.timeSelect.required = false;
+                noShowGroups.grooming.dateSelect.required = false;
+                noShowGroups.grooming.timeSelect.required = false;
+                Object.keys(noShowGroups).forEach(function (key) {
+                  resetNoShowGroup(noShowGroups[key], 'Choose an appointment type to load availability.');
+                });
+                noShowSplitNote.hidden = !hasMixedServices;
+                if (hasMixedServices) {
+                  var selectedLabel = activeNoShowAppointment.selectedType === 'veterinary' ? 'veterinary' : 'grooming';
+                  var remainingLabel = activeNoShowAppointment.selectedType === 'veterinary' ? 'grooming' : 'veterinary';
+                  noShowSplitNote.textContent = 'This missed appointment includes both service types. Your '
+                    + selectedLabel + ' appointment will be rescheduled; the ' + remainingLabel
+                    + ' services will remain as a separate No Show appointment.';
+                }
+                document.getElementById('client-no-show-grooming-heading').textContent = 'Grooming appointment';
                 noShowMonth = new Date();
                 noShowMonth.setDate(1);
                 noShowMonth.setHours(0, 0, 0, 0);
@@ -1239,7 +1308,7 @@ client_header($c, 'Appointments', 'Keep upcoming visits and appointment history 
                   resetNoShowGroup(noShowGroups.veterinary, 'This appointment has no valid services for online rescheduling. Please contact the clinic.', true);
                   return;
                 }
-                loadNoShowAvailableDates();
+                selectNoShowServiceType(activeNoShowAppointment.selectedType);
               });
             });
             noShowPreviousMonth.addEventListener('click', function () {

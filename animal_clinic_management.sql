@@ -1052,17 +1052,42 @@ CREATE TABLE `inventory` (
 -- Triggers `inventory`
 --
 DELIMITER $$
-CREATE TRIGGER `trg_inventory_low_stock` AFTER UPDATE ON `inventory` FOR EACH ROW BEGIN
-    IF NEW.quantity<=NEW.minimum_stock AND OLD.quantity>NEW.minimum_stock THEN
+CREATE TRIGGER `trg_inventory_low_stock_insert` AFTER INSERT ON `inventory` FOR EACH ROW BEGIN
+    IF NEW.quantity<=0 THEN
         INSERT IGNORE INTO Notifications(user_id,category,title,message,link,event_key)
-        SELECT user_id,'inventory','Low medicine stock',
-               CONCAT(NEW.item_name,' is at or below minimum stock (',NEW.quantity,' left).'),
+        SELECT user_id,'inventory','Inventory out of stock',
+               CONCAT(NEW.item_name,' is out of stock.'),
+               'admin/inventory.php',CONCAT('out_of_stock:',NEW.inventory_id)
+        FROM Users WHERE `role`='admin' AND status='active';
+    ELSEIF NEW.quantity<=NEW.minimum_stock THEN
+        INSERT IGNORE INTO Notifications(user_id,category,title,message,link,event_key)
+        SELECT user_id,'inventory','Low inventory stock',
+               CONCAT(NEW.item_name,' is low (',NEW.quantity,' left; minimum ',NEW.minimum_stock,').'),
                'admin/inventory.php',CONCAT('low_stock:',NEW.inventory_id)
         FROM Users WHERE `role`='admin' AND status='active';
     END IF;
+
+END
+$$
+CREATE TRIGGER `trg_inventory_low_stock` AFTER UPDATE ON `inventory` FOR EACH ROW BEGIN
+    IF NEW.quantity<=0 AND OLD.quantity>0 THEN
+        INSERT IGNORE INTO Notifications(user_id,category,title,message,link,event_key)
+        SELECT user_id,'inventory','Inventory out of stock',
+               CONCAT(NEW.item_name,' is out of stock.'),
+               'admin/inventory.php',CONCAT('out_of_stock:',NEW.inventory_id,':',UUID())
+        FROM Users WHERE `role`='admin' AND status='active';
+    ELSEIF NEW.quantity>0 AND NEW.quantity<=NEW.minimum_stock
+       AND (OLD.quantity<=0 OR OLD.quantity>OLD.minimum_stock) THEN
+        INSERT IGNORE INTO Notifications(user_id,category,title,message,link,event_key)
+        SELECT user_id,'inventory','Low inventory stock',
+               CONCAT(NEW.item_name,' is low (',NEW.quantity,' left; minimum ',NEW.minimum_stock,').'),
+               'admin/inventory.php',CONCAT('low_stock:',NEW.inventory_id,':',UUID())
+        FROM Users WHERE `role`='admin' AND status='active';
+    END IF;
+
     IF NEW.quantity>OLD.quantity THEN
         INSERT IGNORE INTO Notifications(user_id,category,title,message,link,event_key)
-        SELECT user_id,'inventory','Medicine stock replenished',
+        SELECT user_id,'inventory','Inventory stock replenished',
                CONCAT(NEW.item_name,' stock increased to ',NEW.quantity,'.'),
                'admin/inventory.php',CONCAT('stock_in:',NEW.inventory_id,':',UNIX_TIMESTAMP())
         FROM Users WHERE `role`='admin' AND status='active';

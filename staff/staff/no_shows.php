@@ -351,7 +351,7 @@ role_render('staff', ['no_shows'], 'No-Shows / Needs Reschedule', 'Review missed
     <?php if ($success !== ''): ?><div class="notice success" role="status"><?= e($success) ?></div><?php endif; ?>
     <section class="panel no-show-panel" aria-labelledby="no-show-heading">
       <div class="panel-header"><h2 id="no-show-heading">No-Shows / Needs Reschedule</h2><span class="data-count"><?= count($appointments) ?> appointment<?= count($appointments) === 1 ? '' : 's' ?></span></div>
-      <p class="no-show-intro">Overdue scheduled appointments are automatically marked No Show after the 15-minute grace period. Owners can request an available time for each service group or cancel.</p>
+      <p class="no-show-intro">Overdue scheduled appointments are automatically marked No Show after the 15-minute grace period. After an owner requests a new time, review it under <a href="appointments.php?reschedule=1">Appointments &gt; Reschedule requests</a> to approve, reject, or cancel.</p>
       <div class="table-wrap no-show-table-wrap">
         <table class="records-table no-show-table">
           <thead><tr><th>Pet</th><th>Owner</th><th>Owner contact</th><th>Assigned provider</th><th>Original date &amp; time</th><th>No-show reason</th><th>Marked by</th><th>Actions</th></tr></thead>
